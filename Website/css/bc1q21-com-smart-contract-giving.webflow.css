@@ -3426,3 +3426,26 @@ li {
 }
 
 
+
+/* Professional navigation: keep the existing Retail gift CTA unchanged. */
+.professional-beta-link,
+.professional-beta-link .link-text {
+  color: #365b6e;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mobile-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+
+.mobile-menu-actions > .professional-beta-link {
+  background-color: #fff;
+  border-radius: 4px;
+  padding: .75rem 1rem;
+  font-size: 1rem;
+  text-decoration: none;
+}
