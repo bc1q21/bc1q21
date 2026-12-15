@@ -21,13 +21,13 @@ These controls are maintained in version control so that security-relevant produ
 
 ## Production locations
 
-The live production configuration currently uses:
+The recorded production architecture uses these locations; this guide does not freshly verify installed configuration:
 
 - `/etc/nginx/nginx.conf` — main nginx configuration and rate-limit zone definitions
 - `/etc/nginx/sites-available/bc1q21` — bc1q21 site configuration
 - `/etc/nginx/sites-enabled/bc1q21` — symlink enabling the bc1q21 site
 
-The production server currently has no additional configuration files in `/etc/nginx/conf.d/`.
+The earlier recorded server inspection reported no additional files in `/etc/nginx/conf.d/`. This historical observation is not a guarantee about the current installed state.
 
 ## Reference configuration
 
@@ -57,3 +57,12 @@ Only reload nginx after the configuration test succeeds.
 Private keys, passwords, API credentials, RPC credentials, environment files, and other secrets must never be committed to this directory or elsewhere in the public repository.
 
 Certificate paths such as `/etc/letsencrypt/live/bc1q21.com/privkey.pem` may appear in the reference configuration. The private-key file itself must never be committed.
+
+## Scope and qualifications
+
+See the [current status/disposition register](../../docs/housekeeping/RETAIL_STATUS_AND_QUALIFICATIONS.md)
+and [deployment limitations](../README.md). Retain existing CSP/HSTS, routing,
+rate limits, TLS/renewal and header behavior. Documentation changes are not permission
+to copy this mixed-context reference wholesale or reload nginx. Earlier Webflow embedded
+font/CSP and fallback-font observations are documented qualifications, not changes
+introduced by this housekeeping proposal. No new header/browser enforcement test was run.

@@ -2,6 +2,22 @@
 
 This directory versions the non-secret production infrastructure and privileged deployment machinery used by bc1q21. The repository copies are references for review and controlled installation; production privileged files must remain root-owned and must not be symlinked to the writable application repository.
 
+## Reference scope and deployment approvals
+
+These are versioned installation references. Statements about paths, ownership and
+configuration describe the recorded architecture, not a new direct server inspection.
+Keep privileged installed files root-controlled and separate from the writable checkout.
+
+The production workflow triggers on main pushes and manual dispatch. Accepted accessible
+environment settings require owner review, restrict production to main and disable
+administrator bypass. The workflow itself lacks a job-level main condition; that
+separate defense-in-depth proposal remains unresolved. Classic branch-protection
+visibility is limited. See the [disposition register](../docs/housekeeping/RETAIL_STATUS_AND_QUALIFICATIONS.md).
+
+A documentation or CI-only merge still triggers the unchanged production workflow,
+which can reset the checkout, reinstall requirements and restart the backend after
+owner approval. Do not treat documentation merges as deployment-free.
+
 ## Deployment
 
 - Repository reference: `infrastructure/deployment/bc1q21-deploy.sh`
@@ -11,9 +27,12 @@ This directory versions the non-secret production infrastructure and privileged 
 - The script rejects missing/invalid SHAs, refuses a dirty production repository, fetches `origin/main`, verifies the approved commit exists and is contained in `origin/main`, and refuses backward/unrelated deployments.
 - A server-side `flock` prevents overlapping deployments.
 - Git and dependency installation run as `bc1q21`; the root script performs the backend service restart.
-- On deployment failure after the target reset, rollback restores the prior Git commit, reapplies that commit's pinned requirements, and restarts the backend.
+- On deployment failure after the target reset, rollback attempts to restore the prior Git commit, reapply that commit's pinned requirements and restart the backend. The rollback handler tolerates errors from those individual attempts; its existence is not proof of successful restoration.
 - Dependency rollback uses the shared virtual environment and is therefore best-effort: packages added by a failed newer release may remain installed even after the prior requirements are re-applied.
 - Static website/application paths are served through symlinks into the repository, so repository changes to static files become visible when the working tree is reset. Deployment is not an atomic release-directory/symlink switch.
+- The helper checks backend availability after restart. It does not establish a full authenticated/static asset inventory, comprehensive SRI health or an atomic rollback transaction. A failed or uncertain rollback needs owner-controlled inspection; do not blindly rerun a deployment.
+- The workflow's existing source check and the recipient CI SRI assertion are not comprehensive pre-deployment integrity enforcement. That unmerged security proposal is intentionally retained for separate review.
+- Production workflow concurrency currently cancels superseded runs. Preserve the deployment lock and review interruption/rollback implications before any separate concurrency change.
 
 ## systemd
 

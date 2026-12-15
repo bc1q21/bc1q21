@@ -14,35 +14,53 @@ Once a gift is created, the Bitcoin is secured and enforced by the Bitcoin netwo
 
 ---
 
-## How to think about bc1q21
+## Processing and privacy boundaries
 
-Think of bc1q21 like a simple webpage with a button — nothing more.
+Gift planning, key derivation, transaction construction and signing are performed
+in the browser or the separately supplied offline tools. The intended architecture
+is non-custodial: the service does not hold the customer's signing keys or take
+control of the gift. Keep recovery material private and follow the appropriate
+online/offline workflow; non-custodial does not mean risk-free.
 
-When you visit, you’re not creating an account, and you’re not sending us any information.
+The hosted application also uses a bc1q21 backend for public Bitcoin queries,
+fee estimates, transaction submission and pricing. The backend communicates with
+its Bitcoin node and external information services. Requested public addresses,
+transaction identifiers, submitted transaction bytes and ordinary network metadata
+can therefore be visible to the service and relevant upstream providers. Browser
+checks and provider observations are not a guarantee of independent full-node verification.
 
-When you click “Create Gift”, your browser (your own computer) does all the work. We simply deliver the instructions (JavaScript) to your browser, and from that point forward, everything happens on your device.
+Optional website contact forms send the information the customer chooses to provide
+to the backend for email delivery. Security-policy reports can also reach the backend.
+Do not submit recovery words, private keys or other secrets through contact forms.
+This repository introduction does not replace the website's legal/privacy documents
+or establish a new audit of logging, retention or third-party practices.
 
-You enter the details.  
-You create the transaction.  
-You send it to the Bitcoin network.  
-
-We are not involved in that process.
-
-We never see who you are.  
-We never receive your data.  
-We never control your Bitcoin.  
-
-Once the transaction is created and sent, it is enforced entirely by the Bitcoin blockchain — not by us, not by any server, and not by any third party.
-
----
+Bitcoin's consensus rules enforce funded time-lock scripts and valid spending
+conditions. Website availability and backend observations do not replace those rules,
+but service availability, correct software and preservation of recovery material
+remain important to the customer experience.
 
 ## Core Principles
 
-- Non-custodial (we never hold your Bitcoin)
-- Bitcoin Layer-1 only (no altcoins, no sidechains)
-- Privacy-first (no personal data collected or stored)
-- Open-source and transparent
-- User responsibility and sovereignty
+- Non-custodial Bitcoin gifting with customer-controlled signing keys.
+- Bitcoin Layer-1; no altcoins or sidechains in the intended gifting architecture.
+- Minimize disclosure and explain the roles of hosted and external services.
+- Open-source reviewability, with explicit security and qualification limits.
+- User responsibility and recovery-material sovereignty.
+
+## Repository and documentation
+
+- [Current architecture and documentation index](docs/architecture/README.md).
+- [Production infrastructure reference](infrastructure/README.md).
+- [Current housekeeping status and unresolved qualifications](docs/housekeeping/RETAIL_STATUS_AND_QUALIFICATIONS.md).
+- [Creator application source](Frontend/index.html),
+  [beneficiary application source](Frontend/gift/index.html) and
+  [offline recovery tools](Offline/index.html).
+
+Retail is the existing public product. The separate Professional product's launch,
+branding and password-protection decisions remain separately controlled. Historical
+Professional branches in this repository are intentionally retained records, not
+Retail production entry points.
 
 ---
 
