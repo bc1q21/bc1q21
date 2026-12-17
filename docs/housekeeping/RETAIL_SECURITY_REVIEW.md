@@ -1,4 +1,4 @@
-# Retail read-only security review (v0.4)
+# Retail read-only security review (v0.4.1)
 
 Owner-operated report-only utility. **No schedule enabled; no auto-remediation,
 deployment, DNS/email changes or Professional review.** The isolated CI fixture
@@ -10,9 +10,9 @@ public CI or upload its detailed report as an Actions artifact.
 On a trusted POSIX environment, with Python 3 and Git available and a clean,
 complete, owner-verified Retail checkout of the **approved live release**, create
 an owner-only directory outside every checkout (e.g. `install -d -m 700 "$HOME/private-bc1q21-review"`).
-Use unique absolute output filenames and separately approved same-mode v0.4
+Use unique absolute output filenames and separately approved same-mode v0.4.1
 baseline files with mode 0600. Do not use the draft branch as the reference for
-a production verdict. Do not commit or synchronize reports to public locations.
+a production verdict. v0.4.1 requests exact JSON media type for both DNS-over-HTTPS resolvers and reports non-200 HTTP status before attempting JSON parsing. Do not commit or synchronize reports to public locations.
 
 ```sh
 # Replace /path/to/retail with the trusted checkout. Use a new report path on every run.
