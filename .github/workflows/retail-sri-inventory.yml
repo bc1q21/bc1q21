@@ -21,5 +21,29 @@ jobs:
         run: python3 scripts/check_sri.py --self-test
       - name: Test private review utility with synthetic fixtures
         run: python3 scripts/bc1q21_review.py --self-test
+      - name: Test review normalization and cadence
+        run: python3 tests/review-utility-fixture.py
       - name: Report aggregate inventory
         run: python3 scripts/check_sri.py
+  isolated-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - name: Install fixture dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nginx
+          python3 -m venv /tmp/retail-test-venv
+          /tmp/retail-test-venv/bin/pip install playwright==1.62.0
+      - name: Test complete split reference on loopback
+        run: python3 tests/retail-nginx-fixture.py
+      - name: Test desktop and mobile in intercepted browser
+        run: |
+          mkdir -p /tmp/retail-before
+          git archive e9d8fd7321655e718404c79156d0bd102f3da7b9 Website | tar -x -C /tmp/retail-before
+          /tmp/retail-test-venv/bin/python tests/retail-browser-fixture.py --baseline /tmp/retail-before/Website
