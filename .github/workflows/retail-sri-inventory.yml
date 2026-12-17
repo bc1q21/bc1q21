@@ -19,5 +19,7 @@ jobs:
           persist-credentials: false
       - name: Test inventory with synthetic fixtures
         run: python3 scripts/check_sri.py --self-test
+      - name: Test private review utility with synthetic fixtures
+        run: python3 scripts/bc1q21_review.py --self-test
       - name: Report aggregate inventory
         run: python3 scripts/check_sri.py
