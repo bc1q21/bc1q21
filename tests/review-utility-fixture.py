@@ -109,6 +109,33 @@ class Review(unittest.TestCase):
             return 200,{},json.dumps({'Status':0,'Answer':[{'type':16,'data':'"v=spf1 '+('~all' if 'cloudflare' in url else '-all')+'"'}]}).encode()
         with patch.object(r,'retrieve',side_effect=different):
             self.assertEqual(r.dns_check(('bc1q21.com','TXT'))['status'],'UNVERIFIED')
+    def test_resolver_exact_accept_header(self):
+        from email.message import Message
+        class Response:
+            status=200
+            headers=Message()
+            headers['Content-Type']='application/dns-json'
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,limit):return json.dumps({'Status':0,'AD':True,'Answer':[{'type':1,'data':'192.0.2.1'}]}).encode()
+        def open_request(req,timeout):
+            self.assertEqual(req.get_header('Accept'),'application/dns-json')
+            self.assertTrue(req.full_url.startswith(tuple(r.RESOLVERS.values())))
+            return Response()
+        with patch.object(r.urllib.request,'build_opener') as opener:
+            opener.return_value.open.side_effect=open_request
+            record=r.dns_check(('bc1q21.com','A'))
+            self.assertEqual(record['status'],'PASS')
+            self.assertTrue(all(v['ad'] for v in record['detail'].values()))
+            self.assertEqual(opener.return_value.open.call_count,2)
+    def test_resolver_http_error_before_json_decode(self):
+        def bad_response(url,allowed,limit):
+            if 'cloudflare' in url:return 400,{},b'Bad Request'
+            return dns_fixture(url)
+        with patch.object(r,'retrieve',side_effect=bad_response):
+            result=r.dns_check(('bc1q21.com','A'))
+            self.assertEqual(result['status'],'UNVERIFIED')
+            self.assertEqual(result['detail']['errors'],['cloudflare: HTTP 400'])
     def test_dns_duplicate_and_error(self):
         def multiple(*args):return 200,{},json.dumps({'Status':0,'Answer':[{'type':16,'data':'"v=spf1 -all"'},{'type':16,'data':'"v=spf1 ~all"'}]}).encode()
         with patch.object(r,'retrieve',side_effect=multiple):self.assertEqual(r.dns_check(('bc1q21.com','TXT'))['status'],'FAIL')

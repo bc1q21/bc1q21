@@ -28,7 +28,7 @@ PAGES = {'/':'Website/index.html', '/app/':'Frontend/index.html', '/app/gift/':'
          '/docs/':'Website/docs/index.html'}
 REDIRECTS = {'http://bc1q21.com/':BASE+'/', 'http://www.bc1q21.com/':BASE+'/',
              'https://bc1q21.com/':BASE+'/', BASE+'/app':BASE+'/app/', BASE+'/app/gift':BASE+'/app/gift/'}
-VERSION = '0.4'
+VERSION = '0.4.1'
 SECURITY_PATH = '/.well-known/security.txt'
 SECURITY_URL = BASE + SECURITY_PATH
 SECURITY_CONTACT = 'mailto:dalew@bc1q21.com'
@@ -50,7 +50,9 @@ def check(key,ok,detail,fail='FAIL'): return row(key,'PASS' if ok else fail,deta
 def retrieve(url, allowed, limit=5_000_000):
     if url not in allowed: raise ValueError('not on exact request allowlist')
     opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
-    req=urllib.request.Request(url,headers={'User-Agent':'bc1q21-readonly-review/0.4','Accept-Encoding':'identity','Accept':'application/dns-json, */*'})
+    # The JSON DoH endpoints require an exact media type (no wildcard fallback).
+    accept='application/dns-json' if any(url.startswith(base+'?') for base in RESOLVERS.values()) else 'application/dns-json, */*'
+    req=urllib.request.Request(url,headers={'User-Agent':f'bc1q21-readonly-review/{VERSION}','Accept-Encoding':'identity','Accept':accept})
     try: response=opener.open(req,timeout=10)
     except urllib.error.HTTPError as e: response=e
     with response:
@@ -176,8 +178,11 @@ def dns_check(spec):
     for label,base in RESOLVERS.items():
         url=base+'?'+urlencode({'name':name,'type':typ,'do':'true'})
         try:
-            code,_,body=retrieve(url,{url},100_000); j=json.loads(body)
-            if code!=200 or j.get('Status') not in (0,3) or j.get('TC'): raise ValueError('resolver error')
+            code,_,body=retrieve(url,{url},100_000)
+            if code!=200:
+                errors.append(label+': HTTP '+str(code)); continue
+            j=json.loads(body)
+            if j.get('Status') not in (0,3) or j.get('TC'): raise ValueError('resolver error')
             vals=[dns_value(typ,a['data']) for a in j.get('Answer',[]) if a.get('type')==CODES[typ]]
             if typ=='TXT':
                 if name=='bc1q21.com': vals=[v for v in vals if v.lower().startswith('v=spf1')]
