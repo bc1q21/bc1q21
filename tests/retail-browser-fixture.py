@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline synthetic Chromium regression. Every request intercepted; no TLS override."""
 import mimetypes
+import hashlib
+from collections import Counter
 from pathlib import Path
 import re
 import sys
@@ -40,7 +42,7 @@ def run(browser,website,viewport,baseline=False):
                 if p.is_file():return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'font/ttf'},body=p.read_bytes())
             if baseline and u.netloc=='d3e54v103j8qbb.cloudfront.net' and u.path.endswith('.js'):
                 return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'application/javascript'},body=(ROOT/'Website/js/jquery-3.5.1.min.js').read_bytes())
-            denied.append(u.netloc);return route.abort()
+            denied.append(('external',r.resource_type,u.scheme,hashlib.sha256(u.netloc.encode()).hexdigest()[:12]));return route.abort()
         path=u.path
         if path=='/bitcoin/csp-report':return route.fulfill(status=204)
         if path=='/bitcoin/contact' and r.method=='POST':
@@ -48,7 +50,7 @@ def run(browser,website,viewport,baseline=False):
         if path=='/bitcoin/price-usd':return route.fulfill(status=200,json={'btc_usd':100000,'source':'fixture','stale':False})
         if path=='/bitcoin/address/gift/txs':return route.fulfill(status=200,json=[])
         if path.startswith('/bitcoin/') or r.method!='GET':
-            denied.append('unexpected local API');return route.abort()
+            denied.append(('local',r.resource_type,r.method,hashlib.sha256(path.encode()).hexdigest()[:12]));return route.abort()
         p=static_path(path,website)
         if not p:return route.fulfill(status=404,body='not found')
         policy=POLICIES[2] if path.startswith('/app/gift/') else POLICIES[3] if path.startswith('/app/') else POLICIES[1] if path.startswith('/doc/') else POLICIES[0]
@@ -131,18 +133,20 @@ def main():
     with sync_playwright() as p:
         b=p.chromium.launch(executable_path=str(exe) if exe.exists() else None,headless=True)
         negative(b)
+        failed=False
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
             m,denied,csp,errors,fonts,statuses=run(b,ROOT/'Website',viewport)
             # Detailed results stay local; CI gets only counts. Known embedded data font
             # behavior is not waived by this fixture, nor is CSP weakened.
             print('Candidate:',viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'font requests',len(fonts))
             if '--private' in sys.argv:print(m,denied,csp,errors,statuses)
-            assert not denied,'unexpected network request'
-            assert not errors,'browser JavaScript exception'
-            assert all(x==200 for x in statuses),'asset HTTP error'
+            if denied or errors or any(x!=200 for x in statuses):
+                failed=True
+                print('Request categories (hashed identity only):',dict(Counter(denied)))
             if '--baseline' in sys.argv:
                 old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
                 m0,d0,c0,e0,f0,_=run(b,old,viewport,True)
                 print('Controlled baseline layout equality:',sum(m[k]==m0[k] for k in m),'/',len(m),'; baseline CSP events',len(c0),'; font requests',len(f0))
         b.close()
+        assert not failed,'isolated browser observed unexpected requests or resource errors'
 if __name__=='__main__':main()

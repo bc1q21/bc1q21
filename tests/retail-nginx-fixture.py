@@ -36,9 +36,9 @@ def main():
         t=Path(td);(t/'logs').mkdir();(t/'site').symlink_to(ROOT/'Website',target_is_directory=True);(t/'app').symlink_to(ROOT/'Frontend',target_is_directory=True)
         acme=t/'certbot/.well-known/acme-challenge';acme.mkdir(parents=True);(acme/'fixture').write_text('acme fixture')
         # Generate a private temporary CA/trust anchor and a fixture server certificate.
-        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=bc1q21 local fixture CA','-keyout',str(t/'ca.key'),'-out',str(t/'ca.pem')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=bc1q21 local fixture CA','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','subjectKeyIdentifier=hash','-keyout',str(t/'ca.key'),'-out',str(t/'ca.pem')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         subprocess.run(['openssl','req','-newkey','rsa:2048','-nodes','-subj','/CN=www.bc1q21.com','-keyout',str(t/'server.key'),'-out',str(t/'server.csr')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        (t/'extensions').write_text('subjectAltName=DNS:bc1q21.com,DNS:www.bc1q21.com\nextendedKeyUsage=serverAuth\n')
+        (t/'extensions').write_text('subjectAltName=DNS:bc1q21.com,DNS:www.bc1q21.com\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n')
         subprocess.run(['openssl','x509','-req','-in',str(t/'server.csr'),'-CA',str(t/'ca.pem'),'-CAkey',str(t/'ca.key'),'-CAcreateserial','-days','1','-extfile',str(t/'extensions'),'-out',str(t/'server.pem')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         stub=ThreadingHTTPServer(('127.0.0.1',0),Stub);threading.Thread(target=stub.serve_forever,daemon=True).start()
         http,https=free_port(),free_port()
