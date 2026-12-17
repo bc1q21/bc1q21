@@ -32,12 +32,12 @@ def run(browser,website,viewport,baseline=False):
     def respond(route):
         r=route.request;u=urlsplit(r.url)
         # Chromium's built-in PDF viewer loads browser-internal resources. This
-        # is not an internet request. Only these exact internal origins qualify;
-        # still intercept every HTTP(S) request, including from PDF viewer frames.
+        # is not an internet request. Categorize and block these exact origins;
+        # all HTTP(S) requests remain intercepted.
         if (u.scheme,u.netloc) in {('chrome','resources'),
                 ('chrome-extension','mhjfbmdgcfjbbpaeojofohoefgiehjai')}:
             internal.append(True)
-            return route.continue_()
+            return route.abort()
         if u.scheme!='https' or u.netloc!='www.bc1q21.com':
             if baseline and u.netloc=='ajax.googleapis.com' and u.path.endswith('/webfont.js'):
                 return route.fulfill(status=200,content_type='application/javascript',body="window.WebFont={load(){const l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/fixture.css';document.head.appendChild(l)}};")
@@ -53,6 +53,11 @@ def run(browser,website,viewport,baseline=False):
                 return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'application/javascript'},body=(ROOT/'Website/js/jquery-3.5.1.min.js').read_bytes())
             denied.append(('external',r.resource_type,u.scheme,hashlib.sha256(u.netloc.encode()).hexdigest()[:12]));return route.abort()
         path=u.path
+        # Keep the creator acceptance flow independent of Chromium's privileged
+        # built-in PDF viewer. The separate nginx fixture verifies the actual PDF
+        # bytes, MIME and headers. This is not a PDF-rendering test.
+        if path=='/doc/bc1q21_disclaimers.pdf':
+            return route.fulfill(status=200,content_type='text/html',body='<p>Isolated disclaimer viewer fixture</p>')
         if path=='/bitcoin/csp-report':return route.fulfill(status=204)
         if path=='/bitcoin/contact' and r.method=='POST':
             contacts.append(True);return route.fulfill(status=200,content_type='text/html',body='<h1>Mock contact accepted</h1>')

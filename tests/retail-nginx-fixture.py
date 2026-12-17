@@ -101,7 +101,8 @@ def main():
                 assert 'no-store' in h['Cache-Control']
                 if path.startswith('/app/'): assert h['Cross-Origin-Opener-Policy']=='same-origin'
                 if path.startswith('/app/gift/'):assert h['Cross-Origin-Embedder-Policy']=='require-corp'
-            h,_=expect('www.bc1q21.com','/doc/bc1q21_disclaimers.pdf',200,full)
+            h,pdf=expect('www.bc1q21.com','/doc/bc1q21_disclaimers.pdf',200,full)
+            assert pdf==(ROOT/'Website/doc/bc1q21_disclaimers.pdf').read_bytes() and h['Content-Type'].split(';')[0]=='application/pdf'
             assert "frame-ancestors 'self'" in h['Content-Security-Policy']
             for path,status in (('/bitcoin/price-usd',200),('/bitcoin/synthetic-missing',404)):
                 h,_=expect('www.bc1q21.com',path,status,full);assert 'no-store' in h['Cache-Control']
