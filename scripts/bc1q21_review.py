@@ -68,7 +68,7 @@ def security_txt_ok(body,now):
         fields={}
         for line in body.decode('utf-8').splitlines():
             if not line or line.startswith('#'): continue
-            k,sep,v=line.partition(':')
+            k,sep,v=line.partition(':');
             if sep: fields.setdefault(k.lower(),[]).append(v.strip())
         expiries=fields.get('expires',[])
         if len(expiries)!=1: return False
