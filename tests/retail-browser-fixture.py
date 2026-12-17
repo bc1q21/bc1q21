@@ -28,9 +28,16 @@ def static_path(path,website):
 
 def run(browser,website,viewport,baseline=False):
     ctx=browser.new_context(viewport=viewport,service_workers='block')
-    denied=[]; contacts=[]; csp=[]; errors=[]; font_responses=[]; statuses=[]
+    denied=[]; internal=[]; contacts=[]; csp=[]; errors=[]; font_responses=[]; statuses=[]
     def respond(route):
         r=route.request;u=urlsplit(r.url)
+        # Chromium's built-in PDF viewer loads browser-internal resources. This
+        # is not an internet request. Only these exact internal origins qualify;
+        # still intercept every HTTP(S) request, including from PDF viewer frames.
+        if (u.scheme,u.netloc) in {('chrome','resources'),
+                ('chrome-extension','mhjfbmdgcfjbbpaeojofohoefgiehjai')}:
+            internal.append(True)
+            return route.continue_()
         if u.scheme!='https' or u.netloc!='www.bc1q21.com':
             if baseline and u.netloc=='ajax.googleapis.com' and u.path.endswith('/webfont.js'):
                 return route.fulfill(status=200,content_type='application/javascript',body="window.WebFont={load(){const l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/fixture.css';document.head.appendChild(l)}};")
@@ -39,7 +46,9 @@ def run(browser,website,viewport,baseline=False):
                 return route.fulfill(status=200,content_type='text/css',body=css)
             if baseline and u.netloc=='fonts.gstatic.com':
                 p=ROOT/'Website/fonts'/Path(u.path).name
-                if p.is_file():return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'font/ttf'},body=p.read_bytes())
+                if p.is_file():
+                    font_responses.append(p.name)
+                    return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'font/ttf'},body=p.read_bytes())
             if baseline and u.netloc=='d3e54v103j8qbb.cloudfront.net' and u.path.endswith('.js'):
                 return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'application/javascript'},body=(ROOT/'Website/js/jquery-3.5.1.min.js').read_bytes())
             denied.append(('external',r.resource_type,u.scheme,hashlib.sha256(u.netloc.encode()).hexdigest()[:12]));return route.abort()
@@ -61,7 +70,7 @@ def run(browser,website,viewport,baseline=False):
     ctx.route('**/*',respond)
     page=ctx.new_page()
     page.on('pageerror',lambda error:errors.append(str(error)))
-    page.on('response',lambda response:statuses.append(response.status) if response.request.resource_type in ('script','stylesheet','font') else None)
+    page.on('response',lambda response:statuses.append(response.status) if response.request.resource_type in ('script','stylesheet','font') and urlsplit(response.url).scheme in ('http','https') else None)
     page.add_init_script("window.__violations=[];document.addEventListener('securitypolicyviolation', e=>window.__violations.push([e.effectiveDirective,e.blockedURI]));")
     measurements={}
     for path in PAGES:
@@ -104,7 +113,7 @@ def run(browser,website,viewport,baseline=False):
         assert page.get_by_role('button',name='Validate recovery words').is_disabled()
         csp.extend(page.evaluate('window.__violations'))
     ctx.close()
-    return measurements,denied,csp,errors,font_responses,statuses
+    return measurements,denied,csp,errors,font_responses,statuses,internal
 
 def negative(browser):
     import base64,hashlib
@@ -135,18 +144,24 @@ def main():
         negative(b)
         failed=False
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
-            m,denied,csp,errors,fonts,statuses=run(b,ROOT/'Website',viewport)
+            m,denied,csp,errors,fonts,statuses,internal=run(b,ROOT/'Website',viewport)
             # Detailed results stay local; CI gets only counts. Known embedded data font
             # behavior is not waived by this fixture, nor is CSP weakened.
-            print('Candidate:',viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'font requests',len(fonts))
+            print('Candidate:',viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'font requests',len(fonts),'browser-internal PDF requests',len(internal))
             if '--private' in sys.argv:print(m,denied,csp,errors,statuses)
-            if denied or errors or any(x!=200 for x in statuses):
+            # Keep inherited embedded icon-font policy warning as a visible
+            # qualification; no other CSP event is silently accepted.
+            unexpected_csp=[(directive,blocked) for directive,blocked in csp
+                            if not (directive=='font-src' and blocked.startswith('data'))]
+            print('CSP event categories:',dict(Counter((d,u.split(':',1)[0]) for d,u in csp)))
+            if denied or errors or unexpected_csp or any(x!=200 for x in statuses):
                 failed=True
                 print('Request categories (hashed identity only):',dict(Counter(denied)))
             if '--baseline' in sys.argv:
                 old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
-                m0,d0,c0,e0,f0,_=run(b,old,viewport,True)
+                m0,d0,c0,e0,f0,_,_=run(b,old,viewport,True)
                 print('Controlled baseline layout equality:',sum(m[k]==m0[k] for k in m),'/',len(m),'; baseline CSP events',len(c0),'; font requests',len(f0))
+                print('Layout differences (hashed page identity):',[hashlib.sha256(k.encode()).hexdigest()[:12] for k in m if m[k]!=m0[k]])
         b.close()
         assert not failed,'isolated browser observed unexpected requests or resource errors'
 if __name__=='__main__':main()

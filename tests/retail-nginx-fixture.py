@@ -107,6 +107,9 @@ def main():
                 h,_=expect('www.bc1q21.com',path,status,full);assert 'no-store' in h['Cache-Control']
             expect('www.bc1q21.com','/bitcoin/csp-report',200,full,method='POST',body=b'{}')
             expect('www.bc1q21.com','/bitcoin/csp-report',413,full,method='POST',body=b'x'*17000)
+            for _ in range(3):
+                expect('www.bc1q21.com','/bitcoin/contact',200,full,method='POST',body=b'fixture')
+            expect('www.bc1q21.com','/bitcoin/contact',503,full,method='POST',body=b'fixture')
             # TLS verification is not bypassed; both versions must negotiate.
             for v in (ssl.TLSVersion.TLSv1_2,ssl.TLSVersion.TLSv1_3):
                 ctx.minimum_version=ctx.maximum_version=v
