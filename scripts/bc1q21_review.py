@@ -11,20 +11,29 @@ from pathlib import Path
 import re
 import socket
 import ssl
+import stat
+import sys
 import subprocess
 from urllib.parse import urlencode, urljoin, urlsplit
 import urllib.request
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
+sys.dont_write_bytecode = True
 from check_sri import Assets, matches, audit
 
 HOST = 'www.bc1q21.com'
 BASE = 'https://' + HOST
 PAGES = {'/':'Website/index.html', '/app/':'Frontend/index.html', '/app/gift/':'Frontend/gift/index.html',
-         **{'/'+p+'.html':'Website/'+p+'.html' for p in ('faq','claim-without-bc1q21','privacy-policy','terms-of-use','security','active-projects')}}
+         **{'/'+p+'.html':'Website/'+p+'.html' for p in ('faq','claim-without-bc1q21','privacy-policy','terms-of-use','security','active-projects','404')},
+         '/docs/':'Website/docs/index.html'}
 REDIRECTS = {'http://bc1q21.com/':BASE+'/', 'http://www.bc1q21.com/':BASE+'/',
              'https://bc1q21.com/':BASE+'/', BASE+'/app':BASE+'/app/', BASE+'/app/gift':BASE+'/app/gift/'}
-OPTIONAL = ('/robots.txt','/sitemap.xml','/.well-known/security.txt')
+VERSION = '0.4'
+SECURITY_PATH = '/.well-known/security.txt'
+SECURITY_URL = BASE + SECURITY_PATH
+SECURITY_CONTACT = 'mailto:dalew@bc1q21.com'
+RENEWAL_WARNING = dt.timedelta(days=30)
+STATUSES = {'PASS','FAIL','WARN','UNVERIFIED','INFO','MANUAL_DUE','NOT_DUE'}
 DNS = [('bc1q21.com',t) for t in ('A','AAAA','NS','DS','DNSKEY','MX','TXT','CAA')] + [('www.bc1q21.com',t) for t in ('A','AAAA','CNAME')] + [(n+'.bc1q21.com','TXT') for n in ('_dmarc','default._domainkey','privateemail._domainkey','_mta-sts','_smtp._tls')]
 CODES = {'A':1,'AAAA':28,'NS':2,'DS':43,'DNSKEY':48,'MX':15,'TXT':16,'CAA':257,'CNAME':5}
 RESOLVERS = {'google':'https://dns.google/resolve','cloudflare':'https://cloudflare-dns.com/dns-query'}
@@ -35,21 +44,13 @@ MAX_ASSETS = 100
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
 
-class Page(Assets):
-    def __init__(self): super().__init__(); self.meta={}; self.canonical=None; self.h1=0
-    def handle_starttag(self, tag, attrs):
-        super().handle_starttag(tag,attrs); a=dict(attrs)
-        if tag=='meta' and (a.get('name') or a.get('property')): self.meta[(a.get('name') or a.get('property')).lower()]=a.get('content','')
-        if tag=='link' and 'canonical' in (a.get('rel') or '').lower().split(): self.canonical=a.get('href')
-        if tag=='h1': self.h1+=1
-
 def row(key,status,detail): return {'check':key,'status':status,'detail':detail}
 def check(key,ok,detail,fail='FAIL'): return row(key,'PASS' if ok else fail,detail)
 
 def retrieve(url, allowed, limit=5_000_000):
     if url not in allowed: raise ValueError('not on exact request allowlist')
     opener=urllib.request.build_opener(NoRedirect(),urllib.request.ProxyHandler({}))
-    req=urllib.request.Request(url,headers={'User-Agent':'bc1q21-readonly-review/0.3','Accept-Encoding':'identity','Accept':'application/dns-json, */*'})
+    req=urllib.request.Request(url,headers={'User-Agent':'bc1q21-readonly-review/0.4','Accept-Encoding':'identity','Accept':'application/dns-json, */*'})
     try: response=opener.open(req,timeout=10)
     except urllib.error.HTTPError as e: response=e
     with response:
@@ -62,20 +63,57 @@ def hsts_ok(h,apex):
     if len(h.get('strict-transport-security',[]))!=1: return False
     parts=[p.strip().lower() for p in value(h,'strict-transport-security').split(';')]
     ages=[p.split('=',1)[1] for p in parts if p.startswith('max-age=')]
-    return len(ages)==1 and ages[0].isdigit() and int(ages[0])>=63072000 and (apex or {'includesubdomains','preload'}<=set(parts))
+    return len(ages)==1 and ages[0].isdigit() and int(ages[0])>=63072000 and (not ({'includesubdomains','preload'} & set(parts)) if apex else {'includesubdomains','preload'}<=set(parts))
+
+def security_txt_rows(body,headers,now):
+    """Check the owner-approved profile, not the ability to receive mail.
+    Keep expiry date stable for comparison; WARN only within 30 days.
+    """
+    mime= value(headers,'content-type')
+    mime_parts=[x.strip().lower() for x in mime.split(';')]
+    mime_ok=(len(headers.get('content-type',[]))==1 and mime_parts[0]=='text/plain'
+             and all(x in ('charset=utf-8','charset="utf-8"') for x in mime_parts[1:]))
+    items=[check(SECURITY_URL+' MIME',mime_ok,mime)]
+    fields={}
+    try:
+        text=body.decode('utf-8','strict')
+        if not text.endswith('\n') or '\x00' in text: raise ValueError('invalid text framing')
+        for line in text.splitlines():
+            if not line or line.startswith('#'):continue
+            k,sep,v=line.partition(':')
+            if not sep or not re.fullmatch(r'[A-Za-z][A-Za-z0-9-]*',k) or not v.strip():raise ValueError('invalid field')
+            fields.setdefault(k.lower(),[]).append(v.strip())
+        expiry_values=fields.get('expires',[])
+        if len(expiry_values)!=1 or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})',expiry_values[0]):raise ValueError('invalid expiry')
+        expiry=dt.datetime.fromisoformat(expiry_values[0].replace('Z','+00:00')).astimezone(dt.timezone.utc)
+    except (UnicodeError,ValueError,TypeError):
+        return items+[row(SECURITY_URL+' profile','FAIL','malformed UTF-8 or fields'),
+                      row(SECURITY_URL+' expiry','UNVERIFIED','no trustworthy expiry')]
+    profile=fields.get('contact')==[SECURITY_CONTACT] and fields.get('canonical')==[SECURITY_URL] and fields.get('preferred-languages')==['en']
+    items.append(check(SECURITY_URL+' profile',profile,'approved contact, canonical and language match' if profile else 'approved disclosure profile differs'))
+    remaining=expiry-now
+    status='FAIL' if remaining<=dt.timedelta(0) else ('WARN' if remaining<=RENEWAL_WARNING or remaining>=dt.timedelta(days=365) else 'PASS')
+    items.append(row(SECURITY_URL+' expiry',status,{'expires':expiry.isoformat(),'renewal_warning_days':30,
+        'reason':'expired' if remaining<=dt.timedelta(0) else 'renew soon' if remaining<=RENEWAL_WARNING else 'expiry exceeds recommended horizon' if remaining>=dt.timedelta(days=365) else 'valid'}))
+    return items
+
+def csp_ok(headers,app=False):
+    if len(headers.get('content-security-policy',[]))!=1:return False
+    directives={}
+    for clause in value(headers,'content-security-policy').split(';'):
+        words=clause.split()
+        if not words:continue
+        name=words[0].lower()
+        if name in directives:return False
+        directives[name]=words[1:]
+    required={'default-src':["'none'" if app else "'self'"],'frame-ancestors':["'none'"],'object-src':["'none'"],'base-uri':["'self'"],'form-action':["'self'"]}
+    if any(directives.get(k)!=v for k,v in required.items()):return False
+    scripts=directives.get('script-src',[])
+    return "'self'" in scripts and not any(x in scripts for x in ("'unsafe-eval'","'unsafe-inline'",'*')) and not any(k in directives for k in ('script-src-elem','script-src-attr'))
 
 def security_txt_ok(body,now):
-    try:
-        fields={}
-        for line in body.decode('utf-8').splitlines():
-            if not line or line.startswith('#'): continue
-            k,sep,v=line.partition(':');
-            if sep: fields.setdefault(k.lower(),[]).append(v.strip())
-        expiries=fields.get('expires',[])
-        if len(expiries)!=1: return False
-        expiry=dt.datetime.fromisoformat(expiries[0].replace('Z','+00:00'))
-        return bool(expiry>now and any(c.startswith(('mailto:','https:','tel:')) for c in fields.get('contact',[])) and BASE+'/.well-known/security.txt' in fields.get('canonical',[]))
-    except (UnicodeError,ValueError,TypeError): return False
+    # Retained convenience predicate for fixtures.
+    return all(r['status']=='PASS' for r in security_txt_rows(body,{'content-type':['text/plain; charset=utf-8']},now))
 
 def tls_check(host,version):
     key='TLS '+host+' '+version.name
@@ -157,7 +195,9 @@ def dns_check(spec):
     # and authentication indicators for diagnosis. For present records require equality.
     agree=a['values']==b['values'] and (not a['values'] or a['rcode']==b['rcode']==0)
     optional=typ in ('AAAA','CAA','CNAME') or name=='privateemail._domainkey.bc1q21.com'
-    status='UNVERIFIED' if not agree else ('INFO' if optional else ('PASS' if a['values'] else 'WARN'))
+    status='UNVERIFIED' if not agree else ('INFO' if optional and not a['values'] else ('PASS' if a['values'] else 'WARN'))
+    # Multiple distinct policy records are not an affirmative authentication result.
+    if agree and typ=='TXT' and (name=='bc1q21.com' or name.startswith(('_dmarc.','_mta-sts.','_smtp._tls.')) or '._domainkey.' in name) and len(a['values'])>1:status='FAIL'
     return row(key,status,answers)
 
 def asset_identity(page,typ,target):
@@ -179,9 +219,13 @@ def manual_rows(mode,material_change=False):
 
 def git(repo,*args): return subprocess.check_output(['git','-C',str(repo),*args],stderr=subprocess.DEVNULL)
 def manifest(repo):
+    repo=repo.resolve()
+    if Path(git(repo,'rev-parse','--show-toplevel').decode().strip()).resolve()!=repo:raise ValueError('not checkout root')
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     if git(repo,'status','--porcelain','--untracked-files=no').strip(): raise ValueError('tracked checkout dirty')
+    if git(repo,'status','--porcelain','--untracked-files=all','--ignored','--','Website','Frontend','Offline').strip():raise ValueError('unexpected local source files')
     paths=git(repo,'ls-tree','-r','--name-only','HEAD').decode().splitlines()
+    if not all(p in paths for p in ('Website/index.html','Frontend/index.html','Offline/index.html')):raise ValueError('not complete Retail source')
     assets={}
     for p in paths:
         if p.endswith(('.js','.css','.mjs')) and re.fullmatch(r'[A-Za-z0-9_./-]+',p):
@@ -189,39 +233,77 @@ def manifest(repo):
             elif p.startswith('Frontend/'): assets[BASE+'/app/'+p[9:]]=p
     return rev,assets
 
-def compare(previous,rows,mode):
-    if previous.get('version')!='0.3' or previous.get('mode')!=mode: raise ValueError('baseline must use same version and mode')
-    def index(items):
-        d={r['check']:(r['status'],r['detail']) for r in items}
-        if len(d)!=len(items): raise ValueError('duplicate check identity')
-        return d
-    old,new=index(previous['results']),index(rows)
-    return [{'check':k,'previous':old.get(k),'current':new.get(k)} for k in sorted(old.keys()|new.keys()) if old.get(k)!=new.get(k)]
+def index_rows(items):
+    if not isinstance(items,list) or not items:raise ValueError('results must be nonempty list')
+    d={}
+    for r in items:
+        if not isinstance(r,dict) or set(r)!= {'check','status','detail'} or not isinstance(r['check'],str) or not r['check'] or r['status'] not in STATUSES:
+            raise ValueError('invalid result row')
+        if r['check'] in d:raise ValueError('duplicate check identity')
+        d[r['check']]=(r['status'],r['detail'])
+    return d
 
-def run(mode,repo=None,material_change=False):
+def validate_baseline(previous,mode):
+    if not isinstance(previous,dict) or previous.get('version')!=VERSION or previous.get('mode')!=mode:
+        raise ValueError('baseline must use same version and mode')
+    idx=index_rows(previous.get('results'))
+    if previous.get('counts')!=dict(Counter(s for s,_ in idx.values())):raise ValueError('baseline counts inconsistent')
+    stamp=dt.datetime.fromisoformat(previous['utc'])
+    if stamp.tzinfo is None or stamp>dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=5):raise ValueError('invalid baseline timestamp')
+    return idx
+
+def compare(previous,rows,mode):
+    old,new=validate_baseline(previous,mode),index_rows(rows)
+    changes=[]
+    bad={'FAIL','UNVERIFIED','WARN'}
+    for k in sorted(old.keys()|new.keys()):
+        a,b=old.get(k),new.get(k)
+        if a==b:continue
+        if b is None:kind='REGRESSION' # lost coverage, not necessarily lost control
+        elif a is None:kind='REGRESSION' if b[0] in bad else 'NEW_OBSERVATION'
+        elif b[0] in bad and (a[0] not in bad or (a[0]=='WARN' and b[0] in ('FAIL','UNVERIFIED')) or (a[0]=='UNVERIFIED' and b[0]=='FAIL')):kind='REGRESSION'
+        elif a[0] in bad and b[0]=='PASS':kind='IMPROVEMENT'
+        elif a[0]!=b[0]:kind='STATUS_CHANGE'
+        else:kind='EVIDENCE_CHANGE'
+        changes.append({'check':k,'kind':kind,'previous':a,'current':b})
+    return changes
+
+def run(mode,repo=None,material_change=False,now=None):
+    now=now or dt.datetime.now(dt.timezone.utc)
     rows=[]; assets={}; known={}; rev=None
     if repo:
         try: rev,known=manifest(repo);rows.append(row('checkout','INFO',rev))
         except (OSError,ValueError,subprocess.CalledProcessError): rows.append(row('checkout','UNVERIFIED','clean Retail checkout unavailable'))
+    else:rows.append(row('checkout','UNVERIFIED','no clean Retail checkout supplied'))
     paths=list(PAGES) if mode=='monthly' else ['/', '/app/', '/app/gift/']
-    routes={**{u:301 for u in REDIRECTS},**{BASE+p:200 for p in paths+list(OPTIONAL)+['/bitcoin/price-usd']},BASE+'/app/bc1q21-review-missing-file.txt':404}
+    routes={**{u:301 for u in REDIRECTS},**{BASE+p:200 for p in paths+[SECURITY_PATH,'/bitcoin/price-usd']},BASE+'/app/bc1q21-review-missing-file.txt':404}
     def fetch_route(spec):
         url,expected=spec; out=[]; refs=[]
         try:
             code,h,body=retrieve(url,routes);path=urlsplit(url).path
-            out.append(check(url+' status',code==expected,code,'WARN' if path in OPTIONAL and code==404 else 'FAIL'))
-            if url in REDIRECTS: out.append(check(url+' redirect',urljoin(url,value(h,'location'))==REDIRECTS[url],value(h,'location')))
-            if url.startswith('https:'): out.append(check(url+' HSTS',hsts_ok(h,url.startswith('https://bc1q21.com/')),h.get('strict-transport-security',[]),'WARN'))
-            if url==BASE+'/.well-known/security.txt' and code==200: out.append(check(url+' format/expiry',security_txt_ok(body,dt.datetime.now(dt.timezone.utc)),'contact/canonical/expiry syntax only; monitoring not proven','WARN'))
-            if url==BASE+path and path in PAGES and code==200:
-                csp=value(h,'content-security-policy');out.append(check(url+' CSP',len(h.get('content-security-policy',[]))==1 and all(x in csp for x in ("frame-ancestors 'none'","object-src 'none'")) and "'unsafe-eval'" not in csp.lower(),csp))
+            out.append(check(url+' status',code==expected,code))
+            if url in REDIRECTS:out.append(check(url+' redirect',len(h.get('location',[]))==1 and urljoin(url,value(h,'location'))==REDIRECTS[url],value(h,'location')))
+            if url.startswith('https:'):out.append(check(url+' HSTS',hsts_ok(h,url.startswith('https://bc1q21.com/')),h.get('strict-transport-security',[])))
+            if url==SECURITY_URL:
+                if code==200:out.extend(security_txt_rows(body,h,now))
+                else:out.extend(row(url+' '+k,'UNVERIFIED','disclosure endpoint unavailable') for k in ('MIME','profile','expiry'))
+            if url==BASE+path and path in PAGES:
+                if code!=200:
+                    out.append(row(url+' page controls','UNVERIFIED','page unavailable'))
+                    return out,refs
+                app=path.startswith('/app/')
+                csp=value(h,'content-security-policy');out.append(check(url+' CSP',csp_ok(h,app),csp))
                 for k,want in {'x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer'}.items():out.append(check(url+' '+k,h.get(k)==[want],h.get(k,[])))
-                out.append(check(url+' permissions',all(x in value(h,'permissions-policy') for x in ('camera=()','microphone=()','geolocation=()')),value(h,'permissions-policy')))
-                p=Page();p.feed(body.decode('utf-8')); out.append(row(url+' entry sha256','INFO',hashlib.sha256(body).hexdigest()))
+                out.append(check(url+' permissions',len(h.get('permissions-policy',[]))==1 and all(x in value(h,'permissions-policy') for x in ('camera=()','microphone=()','geolocation=()')),value(h,'permissions-policy')))
+                out.append(check(url+' cache',len(h.get('cache-control',[]))==1 and 'no-store' in [x.strip().lower() for x in value(h,'cache-control').split(',')],value(h,'cache-control')))
+                if app:
+                    expected_isolation={'cross-origin-opener-policy':'same-origin','cross-origin-resource-policy':'same-origin'}
+                    if path.startswith('/app/gift/'):expected_isolation['cross-origin-embedder-policy']='require-corp'
+                    for k,want in expected_isolation.items():out.append(check(url+' '+k,h.get(k)==[want],h.get(k,[])))
+                p=Assets();p.feed(body.decode('utf-8'));out.append(row(url+' entry sha256','INFO',hashlib.sha256(body).hexdigest()))
                 if rev:out.append(check(url+' checkout bytes',body==git(repo,'show',rev+':'+PAGES[path]),'exact byte comparison','WARN'))
-                if not path.startswith('/app/'):
-                    for k in ('description','og:title','og:image','og:url','twitter:card'):out.append(check(url+' '+k,bool(p.meta.get(k)),'present' if p.meta.get(k) else 'absent','WARN'))
-                    out.append(check(url+' canonical',p.canonical==url,p.canonical,'WARN'));out.append(row(url+' H1','INFO',p.h1))
+                else:out.append(row(url+' checkout bytes','UNVERIFIED','no trusted checkout'))
+                if p.base:out.append(row(url+' base URL','UNVERIFIED','asset resolution not approved'))
                 groups={}
                 for typ,src,sri in p.refs:
                     target=urljoin(url,src)
@@ -231,22 +313,26 @@ def run(mode,repo=None,material_change=False):
                     same=urlsplit(target).scheme=='https' and urlsplit(target).netloc==HOST
                     missing=any(not sri for sri in declarations)
                     key=asset_identity(url,typ,target)
-                    status='FAIL' if path.startswith('/app/') and (not same or missing) else ('WARN' if missing else 'INFO')
+                    status='FAIL' if app and (not same or missing) else ('WARN' if missing else 'INFO')
                     out.append(row(key,status,{'source_sha256':hashlib.sha256(target.encode()).hexdigest(),
                         'same_origin':same,'occurrences':len(declarations),
                         'integrity_declarations':sorted(sri or '' for sri in declarations)}))
-                    for sri in set(declarations):
-                        if sri and not p.base: refs.append((target,sri,allowed))
-                    if mode=='monthly' and any(declarations) and (not allowed or p.base):
-                        out.append(row(key+' verification','UNVERIFIED','asset not on approved manifest or base URL unresolved'))
-
-        except (OSError,ValueError,subprocess.CalledProcessError) as e:out.append(row(url+' retrieval','UNVERIFIED',type(e).__name__))
+                    if mode=='monthly':
+                        if allowed and not p.base:
+                            refs.extend((target,sri) for sri in set(declarations))
+                        else:out.append(row(key+' verification','UNVERIFIED','asset not on approved manifest or base URL unresolved'))
+            if path in ('/bitcoin/price-usd','/app/bc1q21-review-missing-file.txt'):
+                out.append(check(url+' cache','no-store' in [x.strip().lower() for x in value(h,'cache-control').split(',')],value(h,'cache-control')))
+        except (OSError,ValueError,subprocess.CalledProcessError) as e:
+            out.append(row(url+' retrieval','UNVERIFIED',type(e).__name__))
+            if url==SECURITY_URL:
+                present={r['check'] for r in out}
+                out.extend(row(url+' '+k,'UNVERIFIED','disclosure retrieval failed') for k in ('MIME','profile','expiry') if url+' '+k not in present)
         return out,refs
     with ThreadPoolExecutor(max_workers=3) as pool:
         for out,refs in pool.map(fetch_route,routes.items()):
             rows.extend(out)
-            for url,sri,allowed in refs:
-                if allowed:assets.setdefault(url,set()).add(sri)
+            for url,sri in refs:assets.setdefault(url,set()).add(sri)
         rows.extend(pool.map(dns_check,DNS))
         rows.extend(pool.map(lambda v:tls_check(*v),[(h,v) for h in ('bc1q21.com',HOST) for v in (ssl.TLSVersion.TLSv1_2,ssl.TLSVersion.TLSv1_3)]))
         if mode=='monthly':
@@ -255,15 +341,18 @@ def run(mode,repo=None,material_change=False):
                 url,tokens=spec
                 try:
                     status,_,body=retrieve(url,assets)
-                    ok=status==200 and all(matches(body,t) for t in tokens)
+                    ok=status==200 and all(matches(body,t) for t in tokens if t)
                     if url==JQUERY:ok=ok and matches(body,JQUERY_SRI)
                     elif rev:ok=ok and body==git(repo,'show',rev+':'+known[url])
-                    return check('asset digest '+url,ok,'declared and expected bytes')
+                    return check('asset digest '+url,ok,{'content_sha256':hashlib.sha256(body).hexdigest(),'declared_pins':sum(bool(t) for t in tokens),'expected_bytes':True})
                 except (OSError,ValueError,subprocess.CalledProcessError) as e:return row('asset digest '+url,'UNVERIFIED',type(e).__name__)
             if len(assets)>MAX_ASSETS:rows.append(row('asset budget','UNVERIFIED','asset cap exceeded'))
-            else:rows.extend(pool.map(asset,assets.items()))
+            else:rows.extend(pool.map(asset,sorted(assets.items())))
     if mode=='monthly' and rev:
-        try: rows.append(row('local SRI inventory','INFO',dict(Counter(r[2] for r in audit(repo)))))
+        try:
+            counts=dict(Counter(r[2] for r in audit(repo)))
+            status='FAIL' if counts.get('digest-mismatch') or counts.get('missing-file') else 'UNVERIFIED' if any(counts.get(x) for x in ('unavailable','external-pinned-unverified','csp-not-verified')) else 'WARN' if any(counts.get(x) for x in ('missing-integrity','external-unpinned')) else 'PASS'
+            rows.append(row('local SRI inventory',status,counts))
         except (OSError,ValueError):rows.append(row('local SRI inventory','UNVERIFIED','local inventory failed'))
     rows.extend(manual_rows(mode,material_change))
     return rows
@@ -274,29 +363,86 @@ def self_test():
     assert not hsts_ok({'strict-transport-security':['max-age=63072000','max-age=0']},True)
     assert hsts_ok({'strict-transport-security':['max-age=63072000; includeSubDomains; preload']},False)
     now=dt.datetime(2026,12,17,tzinfo=dt.timezone.utc)
-    good=b'Contact: mailto:owner@example.invalid\nExpires: 2027-01-01T00:00:00Z\nCanonical: https://www.bc1q21.com/.well-known/security.txt\n'
+    good=(f'Contact: {SECURITY_CONTACT}\nExpires: 2027-03-17T00:00:00Z\nCanonical: {SECURITY_URL}\nPreferred-Languages: en\n').encode()
     assert security_txt_ok(good,now) and not security_txt_ok(good,now.replace(year=2028))
-    assert compare({'version':'0.3','mode':'weekly','results':[row('a','WARN','x')]},[row('a','PASS','x')],'weekly')
-    try: compare({'version':'0.3','mode':'weekly','results':[row('a','WARN','x')]*2},[],'weekly');raise AssertionError('duplicate accepted')
-    except ValueError:pass
     try:retrieve('https://example.invalid/',set());raise AssertionError('unapproved URL accepted')
     except ValueError:pass
-    print('PASS: HSTS, duplicate headers, expiry, baseline comparison, duplicate IDs, request allowlist')
+    print('PASS: HSTS, duplicate headers, expiry and request allowlist')
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--mode',choices=('weekly','monthly'),default='weekly');p.add_argument('--repo',type=Path);p.add_argument('--baseline',type=Path);p.add_argument('--output',type=Path);p.add_argument('--self-test',action='store_true');p.add_argument('--material-change',action='store_true',help='Mark lifecycle evidence due after material change');a=p.parse_args()
+def json_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError('duplicate JSON key')
+        result[key]=value
+    return result
+
+def read_baseline(path,mode):
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+        st=os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode & 0o077:raise ValueError('baseline must be owner-only regular file')
+        raw=f.read(10_000_001)
+    if len(raw)>10_000_000:raise ValueError('baseline too large')
+    previous=json.loads(raw,object_pairs_hook=json_object,parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite JSON')))
+    validate_baseline(previous,mode)
+    return previous,hashlib.sha256(raw).hexdigest()
+
+def open_private_directory(output,repo):
+    if os.name!='posix':raise ValueError('private reporting requires POSIX permission enforcement')
+    if not output.is_absolute():raise ValueError('use an absolute private output path')
+    parent=output.parent.resolve(strict=True)
+    if output.resolve().is_relative_to(Path(__file__).resolve().parents[1]) or (repo and output.resolve().is_relative_to(repo.resolve())):
+        raise ValueError('store private reports outside the checkout')
+    inside=subprocess.run(['git','-C',str(parent),'rev-parse','--is-inside-work-tree'],capture_output=True,text=True)
+    if inside.returncode==0 and inside.stdout.strip()=='true':raise ValueError('store private reports outside all Git worktrees')
+    fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    st=os.fstat(fd)
+    if st.st_uid!=os.getuid() or st.st_mode & 0o077:
+        os.close(fd);raise ValueError('output directory must be owned by current user, mode 0700')
+    try:
+        os.stat(output.name,dir_fd=fd,follow_symlinks=False)
+    except FileNotFoundError:return fd
+    except Exception:
+        os.close(fd);raise
+    os.close(fd);raise ValueError('refusing to overwrite existing report')
+
+def write_report(fd,name,report):
+    encoded=(json.dumps(report,indent=2,allow_nan=False,ensure_ascii=True)+'\n').encode()
+    if len(encoded)>10_000_000:raise ValueError('report exceeds safety limit')
+    dest=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+    with os.fdopen(dest,'wb') as f:
+        os.fchmod(f.fileno(),0o600);f.write(encoded);f.flush();os.fsync(f.fileno())
+
+def build_report(mode,rows,previous=None,baseline_hash=None,now=None):
+    index_rows(rows)
+    report={'version':VERSION,'mode':mode,'utc':(now or dt.datetime.now(dt.timezone.utc)).isoformat(),
+        'results':rows,'counts':dict(Counter(r['status'] for r in rows))}
+    report['baseline_comparison']={'status':'COMPARED' if previous else 'NOT_PROVIDED',
+        'baseline_sha256':baseline_hash,'baseline_utc':previous['utc'] if previous else None}
+    report['changes']=compare(previous,rows,mode) if previous else []
+    report['change_counts']=dict(Counter(r['kind'] for r in report['changes']))
+    return report
+
+def result_code(report):
+    if any(r['status'] in ('FAIL','UNVERIFIED') for r in report['results']) or report['change_counts'].get('REGRESSION'):return 1
+    if report['baseline_comparison']['status']!='COMPARED' or report['changes'] or any(r['status'] in ('WARN','MANUAL_DUE') for r in report['results']):return 2
+    return 0
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--mode',choices=('weekly','monthly'),default='weekly');p.add_argument('--repo',type=Path);p.add_argument('--baseline',type=Path);p.add_argument('--output',type=Path);p.add_argument('--self-test',action='store_true');p.add_argument('--material-change',action='store_true',help='Mark lifecycle evidence due after material change');a=p.parse_args(argv)
     if a.self_test:self_test();return 0
     if not a.output:p.error('--output is required for a private review report')
-    if a.output.exists():p.error('refusing to overwrite existing report')
-    if a.repo and a.output.resolve().is_relative_to(a.repo.resolve()):p.error('store private reports outside the checkout')
-    prev=json.loads(a.baseline.read_text()) if a.baseline else None
-    if prev:compare(prev,[],a.mode)
-    rows=run(a.mode,a.repo,a.material_change);report={'version':'0.3','mode':a.mode,'utc':dt.datetime.now(dt.timezone.utc).isoformat(),'results':rows,'counts':dict(Counter(r['status'] for r in rows))}
-    compare({'version':'0.3','mode':a.mode,'results':[]},rows,a.mode)
-    if prev:report['changes']=compare(prev,rows,a.mode)
-    fd=os.open(a.output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-    with os.fdopen(fd,'w') as f:json.dump(report,f,indent=2);f.write('\n')
-    print('Private review written; counts:',report['counts'])
-    return 1 if any(r['status'] in ('FAIL','UNVERIFIED') for r in rows) else (2 if any(r['status']=='MANUAL_DUE' for r in rows) else 0)
+    fd=None
+    try:
+        fd=open_private_directory(a.output,a.repo)
+        prev,digest=read_baseline(a.baseline,a.mode) if a.baseline else (None,None)
+        report=build_report(a.mode,run(a.mode,a.repo,a.material_change),prev,digest)
+        write_report(fd,a.output.name,report)
+    except (OSError,ValueError,KeyError,TypeError):
+        print('Review stopped: invalid private location, baseline or report; no trustworthy verdict',file=sys.stderr)
+        return 1
+    finally:
+        if fd is not None:os.close(fd)
+    print('Private review written; counts:',report['counts'],'baseline:',report['baseline_comparison']['status'],'changes:',report['change_counts'])
+    return result_code(report)
 
 if __name__=='__main__':raise SystemExit(main())

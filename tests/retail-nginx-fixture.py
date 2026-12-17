@@ -56,7 +56,7 @@ def main():
         (t/'site.conf').write_text(site)
         mime=Path('/etc/nginx/mime.types')
         if mime.exists():mime_line=f'include {mime};'
-        else:mime_line='types { text/html html; text/css css; application/javascript js; application/pdf pdf; }'
+        else:mime_line='types { text/html html; text/css css; text/plain txt; application/javascript js; application/pdf pdf; }'
         (t/'nginx.conf').write_text(f'pid {t}/nginx.pid; error_log {t}/logs/error.log; worker_processes 1; events {{ worker_connections 128; }} http {{ {mime_line} default_type application/octet-stream; access_log off; client_body_temp_path '+str(t/'client_temp')+'; proxy_temp_path '+str(t/'proxy_temp')+'; fastcgi_temp_path '+str(t/'fastcgi_temp')+'; uwsgi_temp_path '+str(t/'uwsgi_temp')+'; scgi_temp_path '+str(t/'scgi_temp')+'; '+ ' '.join(zones)+f' include {t}/site.conf; }}')
         cmd=[nginx,'-p',str(t)+'/', '-c',str(t/'nginx.conf')]
         subprocess.run(cmd+['-t'],check=True)
@@ -101,6 +101,17 @@ def main():
                 assert 'no-store' in h['Cache-Control']
                 if path.startswith('/app/'): assert h['Cross-Origin-Opener-Policy']=='same-origin'
                 if path.startswith('/app/gift/'):assert h['Cross-Origin-Embedder-Policy']=='require-corp'
+            disclosure='/.well-known/security.txt'
+            expect('bc1q21.com',disclosure,301,'max-age=63072000','https://www.bc1q21.com'+disclosure)
+            expect('www.bc1q21.com',disclosure,301,location='https://www.bc1q21.com'+disclosure,tls=False)
+            h,txt=expect('www.bc1q21.com',disclosure,200,full,headers=common)
+            assert txt==(ROOT/'Website/.well-known/security.txt').read_bytes()
+            assert h['Content-Type'].lower()=='text/plain; charset=utf-8' and 'no-store' in h['Cache-Control']
+            import sys
+            sys.path.insert(0,str(ROOT/'scripts'))
+            from bc1q21_review import security_txt_rows
+            import datetime as dt
+            assert all(x['status']=='PASS' for x in security_txt_rows(txt,{'content-type':h.get_all('Content-Type')},dt.datetime.now(dt.timezone.utc)))
             h,pdf=expect('www.bc1q21.com','/doc/bc1q21_disclaimers.pdf',200,full)
             assert pdf==(ROOT/'Website/doc/bc1q21_disclaimers.pdf').read_bytes() and h['Content-Type'].split(';')[0]=='application/pdf'
             assert "frame-ancestors 'self'" in h['Content-Security-Policy']

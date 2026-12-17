@@ -2,6 +2,7 @@
 """Offline synthetic Chromium regression. Every request intercepted; no TLS override."""
 import mimetypes
 import hashlib
+import base64
 from collections import Counter
 from pathlib import Path
 import re
@@ -16,6 +17,34 @@ POLICIES=re.findall(r'add_header Content-Security-Policy "([^"]+)" always;',CONF
 assert len(POLICIES)==4
 PAGES=('/', '/faq.html','/claim-without-bc1q21.html','/privacy-policy.html','/terms-of-use.html','/security.html','/active-projects.html','/docs/','/404.html')
 
+ORIGINAL_JQUERY='https://d3e54v103j8qbb.cloudfront.net/js/jquery-3.5.1.min.dc5e7f18c8.js?site=686e9378494e607ddff5fab9'
+JQUERY_DIGEST='f7f6a5894f1d19ddad6fa392b2ece2c5e578cbf7da4ea805b6885eb6985b6e3d'
+LEGACY={'active-projects.html','docs/index.html'}
+PINNED=('css/normalize.css','css/webflow.css','css/bc1q21-com-smart-contract-giving.webflow.css','js/webflow.js')
+
+def source_equivalence(old,new):
+    """Exact source identity except the approved integrity attributes and
+    identical pinned jQuery location, and the approved disclosure file."""
+    original={p.relative_to(old).as_posix() for p in old.rglob('*') if p.is_file()}
+    candidate={p.relative_to(new).as_posix() for p in new.rglob('*') if p.is_file()}
+    assert candidate-original=={'.well-known/security.txt','js/jquery-3.5.1.min.js','js/jquery-LICENSE.txt','js/jquery-PROVENANCE.md'}
+    assert original<=candidate
+    assert hashlib.sha256((new/'js/jquery-3.5.1.min.js').read_bytes()).hexdigest()==JQUERY_DIGEST
+    for file in sorted(original):
+        a,b=(old/file).read_bytes(),(new/file).read_bytes()
+        if file.endswith('.html') and file not in LEGACY:
+            expected=a.decode('utf-8')
+            for asset in PINNED:
+                token='sha384-'+base64.b64encode(hashlib.sha384((old/asset).read_bytes()).digest()).decode()
+                pattern=r'(<(?:link|script)\b[^>]*(?:href|src)="'+re.escape(asset)+r'"[^>]*)(>)'
+                expected,n=re.subn(pattern,lambda m:m[1]+' integrity="'+token+'"'+m[2],expected)
+                assert n==1
+            assert expected.count(ORIGINAL_JQUERY)==1
+            expected=expected.replace(ORIGINAL_JQUERY,'js/jquery-3.5.1.min.js').encode()
+            assert b==expected,'unexpected markup difference'
+        else:assert a==b,'unexpected non-maintenance source change'
+    print('PASS: all original website files preserved except exact allowed security attributes and byte-identical jQuery relocation; both legacy files exact')
+
 def static_path(path,website):
     if path.startswith('/app/'):
         folder=ROOT/'Frontend'; rel=path[5:]
@@ -26,7 +55,7 @@ def static_path(path,website):
     if p.is_relative_to(folder.resolve()) and p.is_file():return p
     return None
 
-def run(browser,website,viewport,baseline=False):
+def run(browser,website,viewport,font_fixture,baseline=False):
     ctx=browser.new_context(viewport=viewport,service_workers='block')
     denied=[]; internal=[]; contacts=[]; csp=[]; errors=[]; font_responses=[]; statuses=[]
     def respond(route):
@@ -39,17 +68,17 @@ def run(browser,website,viewport,baseline=False):
             internal.append(True)
             return route.abort()
         if u.scheme!='https' or u.netloc!='www.bc1q21.com':
-            if baseline and u.netloc=='ajax.googleapis.com' and u.path.endswith('/webfont.js'):
+            if r.url=='https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js':
                 return route.fulfill(status=200,content_type='application/javascript',body="window.WebFont={load(){const l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/fixture.css';document.head.appendChild(l)}};")
-            if baseline and u.netloc=='fonts.googleapis.com':
-                css=(ROOT/'Website/css/local-fonts.css').read_text().replace('../fonts/','https://fonts.gstatic.com/')
+            if r.url=='https://fonts.googleapis.com/fixture.css':
+                css=(font_fixture/'Website/css/local-fonts.css').read_text().replace('../fonts/','https://fonts.gstatic.com/')
                 return route.fulfill(status=200,content_type='text/css',body=css)
-            if baseline and u.netloc=='fonts.gstatic.com':
-                p=ROOT/'Website/fonts'/Path(u.path).name
+            if u.scheme=='https' and u.netloc=='fonts.gstatic.com' and u.path in ('/Unbounded.ttf','/WorkSans.ttf','/WorkSans-Italic.ttf'):
+                p=font_fixture/'Website/fonts'/Path(u.path).name
                 if p.is_file():
                     font_responses.append(p.name)
                     return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'font/ttf'},body=p.read_bytes())
-            if baseline and u.netloc=='d3e54v103j8qbb.cloudfront.net' and u.path.endswith('.js'):
+            if r.url==ORIGINAL_JQUERY:
                 return route.fulfill(status=200,headers={'access-control-allow-origin':'*','content-type':'application/javascript'},body=(ROOT/'Website/js/jquery-3.5.1.min.js').read_bytes())
             denied.append(('external',r.resource_type,u.scheme,hashlib.sha256(u.netloc.encode()).hexdigest()[:12]));return route.abort()
         path=u.path
@@ -83,13 +112,23 @@ def run(browser,website,viewport,baseline=False):
         page.evaluate("""Promise.all([document.fonts.load('400 16px Unbounded'),document.fonts.load('400 16px "Work Sans"'),document.fonts.ready])""")
         # Wait for Webflow entry interactions, then inspect real loaded faces.
         page.wait_for_timeout(650)
-        assert page.evaluate("typeof window.jQuery === 'function' && !!window.Webflow"),'marketing runtime not initialized'
+        assert page.evaluate("typeof window.jQuery === 'function' && window.jQuery.fn.jquery === '3.5.1' && !!window.Webflow"),'marketing runtime not initialized'
         face=page.evaluate("Array.from(document.fonts).filter(f=>f.status==='loaded').map(f=>f.family)")
-        if not baseline: assert any('Unbounded' in f for f in face) and any('Work Sans' in f for f in face),'candidate font face not loaded'
+        # Identical font-loading setup is deliberately retained. On the original
+        # security page CSP may block the pre-existing inline WebFont invocation.
         box=page.locator('h1').first.bounding_box()
         assert box and box['width']>0 and box['height']>0
-        csp.extend(page.evaluate('window.__violations'))
-        measurements[path]=page.evaluate("({width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,head:document.querySelector('h1').getBoundingClientRect().height})")
+        csp.extend((path,d,u) for d,u in page.evaluate('window.__violations'))
+        # Stable visual/style and content fingerprint. No masking CSS or runtime
+        # style changes. Geometry must stabilize on successive observations.
+        fingerprint_js="""() => {const h=document.querySelector('h1'),a=getComputedStyle(h),b=getComputedStyle(document.body);return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,head:h.getBoundingClientRect().height,heading:[a.fontFamily,a.fontSize,a.fontWeight,a.lineHeight,a.color],body:[b.fontFamily,b.fontSize,b.color,b.backgroundColor],text:document.body.innerText,links:Array.from(document.querySelectorAll('a')).map(x=>[x.getAttribute('href'),x.textContent]),fonts:Array.from(document.fonts).filter(x=>x.status==='loaded').map(x=>[x.family,x.weight,x.style]).sort()}}"""
+        m=page.evaluate(fingerprint_js)
+        for _ in range(10):
+            page.wait_for_timeout(200);n=page.evaluate(fingerprint_js)
+            if n==m:break
+            m=n
+        else:raise AssertionError('unstable controlled visual state')
+        measurements[path]=m
     page.goto(BASE+'/',wait_until='load');page.evaluate("document.fonts.ready")
     page.wait_for_timeout(1200)
     link=page.locator('a[href="#contact-section"]').first
@@ -116,7 +155,7 @@ def run(browser,website,viewport,baseline=False):
         page.goto(BASE+'/app/gift/',wait_until='load')
         page.get_by_placeholder('twelve words separated by spaces').wait_for(state='visible',timeout=15000)
         assert page.get_by_role('button',name='Validate recovery words').is_disabled()
-        csp.extend(page.evaluate('window.__violations'))
+        csp.extend(('/app/gift/',d,u) for d,u in page.evaluate('window.__violations'))
     ctx.close()
     return measurements,denied,csp,errors,font_responses,statuses,internal
 
@@ -142,31 +181,25 @@ def negative(browser):
     print('PASS: browser rejects tampered SRI and unauthorized inline script')
 
 def main():
+    if '--baseline' not in sys.argv or '--font-fixture' not in sys.argv:raise SystemExit('isolated baseline and historical font fixture required')
+    old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
+    font_fixture=Path(sys.argv[sys.argv.index('--font-fixture')+1]).resolve()
+    source_equivalence(old,ROOT/'Website')
     exe=Path('/usr/bin/google-chrome')
     if not exe.exists():exe=Path('/usr/bin/chromium')
     with sync_playwright() as p:
         b=p.chromium.launch(executable_path=str(exe) if exe.exists() else None,headless=True)
         negative(b)
-        failed=False
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
-            m,denied,csp,errors,fonts,statuses,internal=run(b,ROOT/'Website',viewport)
-            # Detailed results stay local; CI gets only counts. Known embedded data font
-            # behavior is not waived by this fixture, nor is CSP weakened.
-            print('Candidate:',viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'font requests',len(fonts),'browser-internal PDF requests',len(internal))
-            if '--private' in sys.argv:print(m,denied,csp,errors,statuses)
-            # Keep inherited embedded icon-font policy warning as a visible
-            # qualification; no other CSP event is silently accepted.
-            unexpected_csp=[(directive,blocked) for directive,blocked in csp
-                            if not (directive=='font-src' and blocked.startswith('data'))]
-            print('CSP event categories:',dict(Counter((d,u.split(':',1)[0]) for d,u in csp)))
-            if denied or errors or unexpected_csp or any(x!=200 for x in statuses):
-                failed=True
-                print('Request categories (hashed identity only):',dict(Counter(denied)))
-            if '--baseline' in sys.argv:
-                old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
-                m0,d0,c0,e0,f0,_,_=run(b,old,viewport,True)
-                print('Controlled baseline layout equality:',sum(m[k]==m0[k] for k in m),'/',len(m),'; baseline CSP events',len(c0),'; font requests',len(f0))
-                print('Layout differences (hashed page identity):',[hashlib.sha256(k.encode()).hexdigest()[:12] for k in m if m[k]!=m0[k]])
+            m,denied,csp,errors,fonts,statuses,internal=run(b,ROOT/'Website',viewport,font_fixture)
+            m0,d0,c0,e0,f0,s0,i0=run(b,old,viewport,font_fixture,True)
+            print('Candidate:',viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'mock font requests',len(fonts))
+            print('Controlled baseline layout/content/style equality:',sum(m[k]==m0[k] for k in m),'/',len(m))
+            assert not denied and not d0 and not errors and not e0 and all(x==200 for x in statuses+s0),'unexpected request or runtime exception'
+            def known(events):
+                return all((d=='font-src' and u.startswith('data')) or (path=='/security.html' and d=='script-src-elem' and u=='inline') for path,d,u in events)
+            assert known(csp) and known(c0) and Counter(csp)==Counter(c0),'unexpected or changed CSP event'
+            assert m==m0,'controlled visual/content/state fingerprint differs; defer script change rather than weaken test'
         b.close()
-        assert not failed,'isolated browser observed unexpected requests or resource errors'
+        print('PASS: controlled desktop/mobile equivalence and synthetic contact, creator and recipient flows')
 if __name__=='__main__':main()
