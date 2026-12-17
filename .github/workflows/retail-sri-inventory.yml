@@ -43,6 +43,7 @@ jobs:
       - name: Test complete split reference on loopback
         run: python3 tests/retail-nginx-fixture.py
       - name: Test desktop and mobile in intercepted browser
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p /tmp/retail-before
           git archive e9d8fd7321655e718404c79156d0bd102f3da7b9 Website | tar -x -C /tmp/retail-before

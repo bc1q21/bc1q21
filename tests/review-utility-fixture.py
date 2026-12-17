@@ -35,6 +35,26 @@ class Review(unittest.TestCase):
         self.assertEqual(x,r.asset_identity('https://example.invalid/','script','https://example.invalid/x.js'))
         self.assertNotEqual(x,r.asset_identity('https://example.invalid/','stylesheet','https://example.invalid/x.js'))
         self.assertNotEqual(x,r.asset_identity('https://example.invalid/','script','https://example.invalid/x.js?v=2'))
+    def test_reordering_and_duplicates(self):
+        h={'strict-transport-security':['max-age=63072000; includeSubDomains; preload'],
+           'content-security-policy':["default-src 'none'; frame-ancestors 'none'; object-src 'none'"],
+           'x-content-type-options':['nosniff'],'x-frame-options':['DENY'],'referrer-policy':['no-referrer'],
+           'permissions-policy':['camera=(), microphone=(), geolocation=()']}
+        tags=['<script src="/app/x.js" integrity="sha384-a"></script>',
+              '<script src="/app/y.js" integrity="sha384-b"></script>',
+              '<script src="/app/x.js" integrity="sha384-a"></script>']
+        def sample(order):
+            def fake(url,allowed,limit=5000000):
+                if url in r.REDIRECTS:return 301,{**h,'location':[r.REDIRECTS[url]]},b''
+                if url.endswith(r.OPTIONAL) or url.endswith('missing-file.txt'):return 404,h,b''
+                return 200,h,(''.join(order)).encode()
+            with patch.object(r,'retrieve',side_effect=fake),patch.object(r,'dns_check',side_effect=lambda x:r.row('DNS '+' '.join(x),'PASS','fixture')),patch.object(r,'tls_check',side_effect=lambda x,v:r.row('TLS '+x+' '+v.name,'PASS','fixture')):
+                rows=r.run('weekly')
+            return {x['check']:x for x in rows if ' asset ' in x['check']}
+        a=sample(tags);b=sample(tags[::-1])
+        self.assertEqual(a,b)
+        self.assertTrue(any(x['detail']['occurrences']==2 for x in a.values()))
+
     def test_manual_cadence(self):
         weekly=list(r.manual_rows('weekly'));monthly=list(r.manual_rows('monthly'))
         self.assertEqual(sum(x['status']=='MANUAL_DUE' for x in weekly),2)

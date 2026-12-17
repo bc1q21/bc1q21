@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Split full nginx reference into a loopback-only, TLS-verified temporary fixture."""
 import contextlib
-import http.client
+from http.client import HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
@@ -71,7 +71,7 @@ def main():
                 with contextlib.closing(sock):
                     payload=body or b''
                     sock.sendall(f'{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {len(payload)}\r\n\r\n'.encode()+payload)
-                    r=http.client.HTTPResponse(sock);r.begin();data=r.read()
+                    r=HTTPResponse(sock);r.begin();data=r.read()
                     return r.status,r.headers,data
         try:
             for _ in range(60):

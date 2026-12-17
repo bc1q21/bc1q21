@@ -69,7 +69,7 @@ def run(browser,website,viewport,baseline=False):
         page.wait_for_timeout(650)
         assert page.evaluate("typeof window.jQuery === 'function' && !!window.Webflow"),'marketing runtime not initialized'
         face=page.evaluate("Array.from(document.fonts).filter(f=>f.status==='loaded').map(f=>f.family)")
-        assert any('Unbounded' in f for f in face) and any('Work Sans' in f for f in face),f'font face not loaded: {path}'
+        if not baseline: assert any('Unbounded' in f for f in face) and any('Work Sans' in f for f in face),'candidate font face not loaded'
         box=page.locator('h1').first.bounding_box()
         assert box and box['width']>0 and box['height']>0
         csp.extend(page.evaluate('window.__violations'))
@@ -142,7 +142,7 @@ def main():
             assert all(x==200 for x in statuses),'asset HTTP error'
             if '--baseline' in sys.argv:
                 old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
-                m0,*_=run(b,old,viewport,True)
-                print('Controlled baseline layout equality:',sum(m[k]==m0[k] for k in m),'/',len(m))
+                m0,d0,c0,e0,f0,_=run(b,old,viewport,True)
+                print('Controlled baseline layout equality:',sum(m[k]==m0[k] for k in m),'/',len(m),'; baseline CSP events',len(c0),'; font requests',len(f0))
         b.close()
 if __name__=='__main__':main()
