@@ -22,9 +22,18 @@ JQUERY_DIGEST='f7f6a5894f1d19ddad6fa392b2ece2c5e578cbf7da4ea805b6885eb6985b6e3d'
 LEGACY={'active-projects.html','docs/index.html'}
 PINNED=('css/normalize.css','css/webflow.css','css/bc1q21-com-smart-contract-giving.webflow.css','js/webflow.js')
 
+def approved_homepage(source):
+    """Render the historical homepage with only PR #96's exact Keys line."""
+    old=b'                  <p class="paragraph large">Create the gift&#x27;s keys in your computer, you alone are able to access these keys.<br></p>\n'
+    new=b'                 <p class="paragraph large">Your keys are generated under your control. You retain full ownership and control of your private keys, never entrusting them to bc1q21.<br></p>\n'
+    lines=source.splitlines(keepends=True)
+    assert lines.count(old)==1, 'unexpected historical Keys paragraph'
+    lines[lines.index(old)]=new
+    return b''.join(lines)
+
 def source_equivalence(old,new):
     """Exact source identity except the approved integrity attributes and
-    identical pinned jQuery location, and the approved disclosure file."""
+    identical pinned jQuery location, the disclosure file and Keys wording."""
     original={p.relative_to(old).as_posix() for p in old.rglob('*') if p.is_file()}
     candidate={p.relative_to(new).as_posix() for p in new.rglob('*') if p.is_file()}
     assert candidate-original=={'.well-known/security.txt','js/jquery-3.5.1.min.js','js/jquery-LICENSE.txt','js/jquery-PROVENANCE.md'}
@@ -33,6 +42,7 @@ def source_equivalence(old,new):
     for file in sorted(original):
         a,b=(old/file).read_bytes(),(new/file).read_bytes()
         if file.endswith('.html') and file not in LEGACY:
+            if file=='index.html':a=approved_homepage(a)
             expected=a.decode('utf-8')
             for asset in PINNED:
                 token='sha384-'+base64.b64encode(hashlib.sha384((old/asset).read_bytes()).digest()).decode()
@@ -43,7 +53,7 @@ def source_equivalence(old,new):
             expected=expected.replace(ORIGINAL_JQUERY,'js/jquery-3.5.1.min.js').encode()
             assert b==expected,'unexpected markup difference'
         else:assert a==b,'unexpected non-maintenance source change'
-    print('PASS: all original website files preserved except exact allowed security attributes and byte-identical jQuery relocation; both legacy files exact')
+    print('PASS: all original website files preserved except approved Keys line, exact security attributes and byte-identical jQuery relocation; both legacy files exact')
 
 def static_path(path,website):
     if path.startswith('/app/'):
@@ -100,7 +110,11 @@ def run(browser,website,viewport,font_fixture,baseline=False):
         headers={'content-security-policy':policy,'x-content-type-options':'nosniff','referrer-policy':'no-referrer'}
         mime=mimetypes.guess_type(str(p))[0] or 'application/octet-stream'
         if p.suffix=='.ttf':font_responses.append(p.name)
-        return route.fulfill(status=200,headers={**headers,'content-type':mime},body=p.read_bytes())
+        body=p.read_bytes()
+        # Let Chromium compute the expected wrapping without relaxing geometry checks.
+        if baseline and p==website/'index.html':
+            body=approved_homepage(body)
+        return route.fulfill(status=200,headers={**headers,'content-type':mime},body=body)
     ctx.route('**/*',respond)
     page=ctx.new_page()
     page.on('pageerror',lambda error:errors.append(str(error)))
