@@ -10,7 +10,7 @@ import tempfile
 from urllib.parse import unquote, urljoin, urlsplit
 
 HOST = 'www.bc1q21.com'
-ROOTS = ('Website', 'Frontend', 'Offline')
+ROOTS = ('Website', 'Frontend')
 ALGS = ('sha256', 'sha384', 'sha512')
 
 class Assets(HTMLParser):
@@ -42,19 +42,15 @@ def matches(data, integrity):
 def resolve(repo, page, src):
     root = page.relative_to(repo).parts[0]
     rel = page.relative_to(repo / root).as_posix()
-    prefix = {'Website':'/', 'Frontend':'/app/', 'Offline':'/offline-fixture/'}[root]
+    prefix = {'Website':'/', 'Frontend':'/app/'}[root]
     raw = urlsplit(src)
     if raw.username or raw.password or raw.port: return None
-    if root == 'Offline' and (raw.scheme or raw.netloc or src.startswith('/')): return None
     url = urlsplit(urljoin('https://' + HOST + prefix + rel, src))
     if url.scheme != 'https' or url.netloc != HOST: return None
     path = unquote(url.path)
-    if root == 'Offline':
-        if not path.startswith(prefix): raise ValueError('offline path escape')
-        target = repo / root / path[len(prefix):]
-    elif path.startswith('/app/'):
+    if path.startswith('/app/'):
         target = repo / 'Frontend' / path[5:]
-    elif path.startswith('/bitcoin/') or path.startswith('/offline-fixture/'):
+    elif path.startswith('/bitcoin/'):
         return None
     else:
         target = repo / 'Website' / path.lstrip('/')
@@ -97,8 +93,7 @@ def self_test():
         data = b'fixture'; token = 'sha384-' + base64.b64encode(hashlib.sha384(data).digest()).decode()
         (repo / 'Frontend' / 'x.js').write_bytes(data)
         (repo / 'Frontend' / 'index.html').write_text(f'<script src="/app/x.js" integrity="{token}"></script><link rel="modulepreload" href="x.js" integrity="{token}">')
-        (repo / 'Website' / 'index.html').write_text('<script src="https://example.invalid/x.js"></script>')
-        (repo / 'Offline' / 'index.html').write_text('<script>0</script>')
+        (repo / 'Website' / 'index.html').write_text('<script src="https://example.invalid/x.js"></script><script>0</script>')
         c = Counter(r[2] for r in audit(repo))
         assert c['digest-match'] == 2 and c['external-unpinned'] == 1 and c['csp-not-verified'] == 1
         (repo / 'Frontend' / 'x.js').write_bytes(b'tampered')

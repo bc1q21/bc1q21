@@ -31,10 +31,10 @@ COMMON={'strict-transport-security':['max-age=63072000; includeSubDomains; prelo
 def fake_repo(root):
     root.mkdir()
     tags=f'<html><head><script src="/fixture.js" integrity="{SRI}"></script></head></html>'.encode()
-    for file in set(r.PAGES.values())|{'Offline/index.html'}:
+    for file in set(r.PAGES.values()):
         p=root/file;p.parent.mkdir(parents=True,exist_ok=True)
         data=(f'<html><script src="/app/fixture.js" integrity="{SRI}"></script></html>'.encode()
-              if file.startswith('Frontend/') else b'<html></html>' if file.startswith('Offline/') else tags)
+              if file.startswith('Frontend/') else tags)
         p.write_bytes(data)
     for f in ('Website/fixture.js','Frontend/fixture.js'):(root/f).write_bytes(BODY)
     (root/'Website/nopin.js').write_bytes(BODY)
@@ -223,6 +223,20 @@ class Review(unittest.TestCase):
         self.assertEqual(self.cli('weekly',self.repo/'report.json'),1)
         link=self.private/'link.json';link.symlink_to(a)
         self.assertEqual(self.cli('weekly',link),1);self.assertEqual(a.read_bytes(),original)
+    def test_retired_utility_absent_and_reintroduction_rejected(self):
+        _, assets=r.manifest(self.repo)
+        self.assertIn(r.BASE+'/app/fixture.js',assets)
+        self.assertFalse((self.repo/'Offline').exists())
+        obsolete=self.repo/'Offline'
+        obsolete.mkdir()
+        with self.assertRaisesRegex(ValueError,'retired Retail utility present'):
+            r.manifest(self.repo)
+        (obsolete/'index.html').write_text('synthetic retired tool')
+        subprocess.run(['git','-C',str(self.repo),'add','Offline'],check=True)
+        subprocess.run(['git','-C',str(self.repo),'-c','user.email=fixture@example.invalid','-c','user.name=Fixture','commit','-qm','synthetic reintroduction'],check=True)
+        with self.assertRaisesRegex(ValueError,'retired Retail utility present'):
+            r.manifest(self.repo)
+
     def test_dirty_repo_and_csp(self):
         (self.repo/'Website/index.html').write_text('dirty')
         self.assertEqual(r.index_rows(self.sample('monthly'))['checkout'][0],'UNVERIFIED')
