@@ -9,14 +9,14 @@ of installed production configuration. See the [current status and qualification
 | --- | --- | --- |
 | Website | Public information, creator entry and optional contact form | [Website](../../Website/index.html) |
 | Frontend | Browser planning, wallet/transaction processing and signing | [Creator](../../Frontend/index.html), [beneficiary](../../Frontend/gift/index.html) |
-| Offline | Separate local key/transaction/recovery tools | [Offline entry](../../Offline/index.html) |
 | Backend | Bitcoin queries/submission, fee/pricing information, PDF/contact/security-report endpoints | [FastAPI source](../../Backend/main.py) |
 | Infrastructure | Privileged deployment and server configuration references | [Infrastructure guide](../../infrastructure/README.md) |
 
-Retail uses browser/offline cryptographic processing together with hosted backend
+Retail uses browser cryptographic processing together with hosted backend
 services; it is not the same public-service-only architecture as Professional.
-Never infer that offline tools may be run safely with secrets on an untrusted or
-network-connected computer. This index changes no handling or validation behavior.
+The former standalone Retail utility is retired; independent gift recovery
+[guidance](../../Website/claim-without-bc1q21.html) remains available.
+This index changes no handling or validation behavior.
 
 ## Deployment and recovery of service
 

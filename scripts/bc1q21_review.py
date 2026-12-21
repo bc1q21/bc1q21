@@ -28,7 +28,7 @@ PAGES = {'/':'Website/index.html', '/app/':'Frontend/index.html', '/app/gift/':'
          '/docs/':'Website/docs/index.html'}
 REDIRECTS = {'http://bc1q21.com/':BASE+'/', 'http://www.bc1q21.com/':BASE+'/',
              'https://bc1q21.com/':BASE+'/', BASE+'/app':BASE+'/app/', BASE+'/app/gift':BASE+'/app/gift/'}
-VERSION = '0.4.1'
+VERSION = '0.4.2'
 SECURITY_PATH = '/.well-known/security.txt'
 SECURITY_URL = BASE + SECURITY_PATH
 SECURITY_CONTACT = 'mailto:dalew@bc1q21.com'
@@ -230,7 +230,9 @@ def manifest(repo):
     if git(repo,'status','--porcelain','--untracked-files=no').strip(): raise ValueError('tracked checkout dirty')
     if git(repo,'status','--porcelain','--untracked-files=all','--ignored','--','Website','Frontend','Offline').strip():raise ValueError('unexpected local source files')
     paths=git(repo,'ls-tree','-r','--name-only','HEAD').decode().splitlines()
-    if not all(p in paths for p in ('Website/index.html','Frontend/index.html','Offline/index.html')):raise ValueError('not complete Retail source')
+    if not all(p in paths for p in ('Website/index.html','Frontend/index.html')):raise ValueError('not complete Retail source')
+    if any(p == 'Offline' or p.startswith('Offline/') for p in paths) or (repo/'Offline').exists() or (repo/'Offline').is_symlink():
+        raise ValueError('retired Retail utility present')
     assets={}
     for p in paths:
         if p.endswith(('.js','.css','.mjs')) and re.fullmatch(r'[A-Za-z0-9_./-]+',p):

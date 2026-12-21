@@ -70,7 +70,7 @@ prove mail delivery or mail alignment.
 
 Monthly: additionally fixed existing public marketing pages and byte matching
 for bounded, approved manifest-linked scripts/styles (including missing pins)
-and the one previously pinned jQuery source; local Website/Frontend/Offline
+and the one previously pinned jQuery source; local Website/Frontend
 inventory. External sources not allowlisted are not fetched and remain
 UNVERIFIED. Inline CSP/dynamic CSS/font/import behavior and unpinned external
 dependencies require separate verification. All network access is bounded,
@@ -88,6 +88,13 @@ observations PASS or publish the register. Verify current production version,
 root config and access gates only via separate owner-authorized procedure.
 
 No SEO, indexing, marketing or Professional changes or checks are implied.
+
+The standalone Retail utility has been retired from the current source. Review
+utility 0.4.2 expects the Website and Frontend source roots and rejects a
+reintroduced retired utility. The inventory scope changed: qualify new weekly
+and monthly baselines against the approved deployed commit using the existing
+private owner-controlled baseline procedure. Preserve the previous 0.4.1
+evidence; do not silently replace it or treat a version mismatch as a pass.
 Before activation, obtain owner approval for the approved live baseline, exact
 cadence, private reporting destination, environment and failure/renewal alert
 handling. Do not schedule unattended fixes.

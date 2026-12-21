@@ -17,10 +17,10 @@ Once a gift is created, the Bitcoin is secured and enforced by the Bitcoin netwo
 ## Processing and privacy boundaries
 
 Gift planning, key derivation, transaction construction and signing are performed
-in the browser or the separately supplied offline tools. The intended architecture
+in the browser. The intended architecture
 is non-custodial: the service does not hold the customer's signing keys or take
 control of the gift. Keep recovery material private and follow the appropriate
-online/offline workflow; non-custodial does not mean risk-free.
+gift creation and recovery instructions; non-custodial does not mean risk-free.
 
 The hosted application also uses a bc1q21 backend for public Bitcoin queries,
 fee estimates, transaction submission and pricing. The backend communicates with
@@ -54,8 +54,10 @@ remain important to the customer experience.
 - [Production infrastructure reference](infrastructure/README.md).
 - [Current housekeeping status and unresolved qualifications](docs/housekeeping/RETAIL_STATUS_AND_QUALIFICATIONS.md).
 - [Creator application source](Frontend/index.html),
-  [beneficiary application source](Frontend/gift/index.html) and
-  [offline recovery tools](Offline/index.html).
+  [beneficiary application source](Frontend/gift/index.html).
+
+The former standalone local Retail utility has been retired. Existing gift
+recovery remains documented on the [independent recovery page](Website/claim-without-bc1q21.html).
 
 Retail is the existing public product. The separate Professional product's launch,
 branding and password-protection decisions remain separately controlled. Historical
