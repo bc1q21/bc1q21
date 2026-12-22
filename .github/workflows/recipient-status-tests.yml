@@ -62,6 +62,13 @@ jobs:
         run: |
           node --test tests/recipient-history-pagination.test.cjs
           python3 -B tests/recipient-history-backend.py
+          node --test tests/phase7-retail.test.cjs
+          python3 -B tests/phase7-retail-backend.py
+      - name: Verify actual backend input and PDF handling with locked dependencies
+        run: |
+          python3.12 -m venv /tmp/retail-phase7-backend
+          /tmp/retail-phase7-backend/bin/python -m pip install --require-hashes -r Backend/requirements.txt
+          (cd Backend && /tmp/retail-phase7-backend/bin/python -B -m unittest test_a5_input_validation)
       - name: Verify Eric gift outspends against live mempool.space
         run: |
           node <<'NODE'
