@@ -44,11 +44,23 @@ class A5InputValidationTests(unittest.TestCase):
                 response = client.get(path)
                 self.assertEqual(response.status_code, 400)
 
-    def test_scan_route_rejects_query_delimiters(self):
+    def test_retired_routes_are_not_available(self):
         client = TestClient(app)
-        address = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy%3Ffoo"
-        response = client.get("/bitcoin/scan-utxos", params={"address": address})
-        self.assertEqual(response.status_code, 400)
+        for route in ("/bitcoin/scan-utxos", "/bitcoin/getblockchaininfo"):
+            self.assertEqual(client.get(route).status_code, 404)
+
+    def test_giftcard_rejects_invalid_before_generation(self):
+        client = TestClient(app)
+        for address in ("not-a-bitcoin-address", "x"*5000, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy?bad"):
+            response = client.get("/bitcoin/giftcard.pdf", params={"address": address})
+            self.assertEqual(response.status_code, 400)
+
+    def test_giftcard_preserves_valid_pdf(self):
+        client = TestClient(app)
+        response = client.get("/bitcoin/giftcard.pdf", params={"address": "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF-"))
 
     def test_accepts_supported_mainnet_addresses(self):
         addresses = (

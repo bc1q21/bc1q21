@@ -102,7 +102,13 @@ if (contentConfig && typeof contentConfig.giftHelpUrl === 'string' && contentCon
             // Exhaust confirmed history before accepting a unique recovery-word match.
             for (let page = 0; page < 100; page++) {
               const response = await fetch(url + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
-              if (response.ok === false || response.headers?.get('x-stale') === 'true') throw Error('Gift history temporarily unavailable');
+              if (response.ok === false) {
+                if (response.status === 400 || response.status === 422) throw Error('Invalid gift address. Check your gift link.');
+                if (response.status === 429) throw Error('Too many requests. Please wait and try again.');
+                if (response.status === 404) throw Error('Gift history could not be found. Check your gift link.');
+                throw Error('Gift history temporarily unavailable');
+              }
+              if (response.headers?.get('x-stale') === 'true') throw Error('Gift history temporarily unavailable');
               const rows = await response.json();
               if (!Array.isArray(rows) || rows.length > (page ? 25 : 75)) throw Error('Invalid gift history');
               const confirmed = rows.filter(tx => tx?.status?.confirmed === true);
@@ -128,6 +134,7 @@ this.giftTxCandidates = this.txs.filter(tx => {
 });
 
             if (!this.giftTxCandidates.length) {
+  this.totalBTC = 0; this.rows = []; this.creationPriceUSD = null;
   this.error = 'Could not find a gift transaction.';
   return;
 }
@@ -197,7 +204,7 @@ if (this.giftTxCandidates.length === 1) {
             //await this.refreshSpentStatuses();
 
           } catch (error) {
-            this.txs = []; this.giftTxCandidates = []; this.giftTx = null; this.rows = [];
+            this.txs = []; this.giftTxCandidates = []; this.giftTx = null; this.rows = []; this.totalBTC = 0; this.creationPriceUSD = null;
             this.error = error.message || 'Gift history unavailable. Retry before continuing.';
           } finally {
             this.loading = false;
