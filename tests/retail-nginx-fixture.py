@@ -44,8 +44,12 @@ def main():
         http,https=free_port(),free_port()
         while https==http:https=free_port()
         zones=re.findall(r'^limit_req_zone [^\n]+;',ref,re.M)
-        assert len(zones)==5
+        assert len(zones)==4
+        origin_maps=re.findall(r'^map [^\n]+ \{.*?^\}',ref,re.M|re.S)
+        assert len(origin_maps)==2
+        origin_map='\n'.join(origin_maps)
         site=re.sub(r'^limit_req_zone [^\n]+;\n','',ref,flags=re.M)
+        for mapping in origin_maps:site=site.replace(mapping,'')
         replacements={'listen 80;':f'listen 127.0.0.1:{http};','listen 443 ssl http2;':f'listen 127.0.0.1:{https} ssl http2;',
             '/etc/letsencrypt/live/bc1q21.com/fullchain.pem':str(t/'server.pem'),'/etc/letsencrypt/live/bc1q21.com/privkey.pem':str(t/'server.key'),
             '/var/www/bc1q21/site':str(t/'site'),'/var/www/bc1q21':str(t),'/var/www/certbot':str(t/'certbot'),
@@ -57,20 +61,20 @@ def main():
         mime=Path('/etc/nginx/mime.types')
         if mime.exists():mime_line=f'include {mime};'
         else:mime_line='types { text/html html; text/css css; text/plain txt; application/javascript js; application/pdf pdf; }'
-        (t/'nginx.conf').write_text(f'pid {t}/nginx.pid; error_log {t}/logs/error.log; worker_processes 1; events {{ worker_connections 128; }} http {{ {mime_line} default_type application/octet-stream; access_log off; client_body_temp_path '+str(t/'client_temp')+'; proxy_temp_path '+str(t/'proxy_temp')+'; fastcgi_temp_path '+str(t/'fastcgi_temp')+'; uwsgi_temp_path '+str(t/'uwsgi_temp')+'; scgi_temp_path '+str(t/'scgi_temp')+'; '+ ' '.join(zones)+f' include {t}/site.conf; }}')
+        (t/'nginx.conf').write_text(f'pid {t}/nginx.pid; error_log {t}/logs/error.log; worker_processes 1; events {{ worker_connections 128; }} http {{ {mime_line} default_type application/octet-stream; access_log off; client_body_temp_path '+str(t/'client_temp')+'; proxy_temp_path '+str(t/'proxy_temp')+'; fastcgi_temp_path '+str(t/'fastcgi_temp')+'; uwsgi_temp_path '+str(t/'uwsgi_temp')+'; scgi_temp_path '+str(t/'scgi_temp')+'; '+ ' '.join(zones)+' '+origin_map+f' include {t}/site.conf; }}')
         cmd=[nginx,'-p',str(t)+'/', '-c',str(t/'nginx.conf')]
         subprocess.run(cmd+['-t'],check=True)
         proc=subprocess.Popen(cmd+['-g','daemon off;'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         full='max-age=63072000; includeSubDomains; preload'
         ctx=ssl.create_default_context(cafile=str(t/'ca.pem'))
-        def request(host,path,tls=True,method='GET',body=None):
+        def request(host,path,tls=True,method='GET',body=None,extra_headers=''):
             # Connect only to loopback, with actual fixture hostname in TLS SNI,
             # verified against the explicitly trusted temporary CA.
             with socket.create_connection(('127.0.0.1',https if tls else http),timeout=5) as raw:
                 sock=ctx.wrap_socket(raw,server_hostname=host) if tls else raw
                 with contextlib.closing(sock):
                     payload=body or b''
-                    sock.sendall(f'{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {len(payload)}\r\n\r\n'.encode()+payload)
+                    sock.sendall(f'{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {len(payload)}\r\n{extra_headers}\r\n'.encode()+payload)
                     r=HTTPResponse(sock);r.begin();data=r.read()
                     return r.status,r.headers,data
         try:
@@ -119,9 +123,14 @@ def main():
                 h,_=expect('www.bc1q21.com',path,status,full);assert 'no-store' in h['Cache-Control']
             expect('www.bc1q21.com','/bitcoin/csp-report',200,full,method='POST',body=b'{}')
             expect('www.bc1q21.com','/bitcoin/csp-report',413,full,method='POST',body=b'x'*17000)
+            for path in ('/bitcoin/scan-utxos','/bitcoin/getblockchaininfo'):
+                expect('www.bc1q21.com',path,410,full)
+            status,_,_=request('www.bc1q21.com','/bitcoin/contact',method='POST',body=b'fixture',extra_headers='Origin: https://invalid.example\r\n')
+            assert status==403
             for _ in range(3):
                 expect('www.bc1q21.com','/bitcoin/contact',200,full,method='POST',body=b'fixture')
-            expect('www.bc1q21.com','/bitcoin/contact',503,full,method='POST',body=b'fixture')
+            h,b=expect('www.bc1q21.com','/bitcoin/contact',429,full,method='POST',body=b'fixture')
+            assert h['Retry-After']=='60' and b'Too many requests' in b
             # TLS verification is not bypassed; both versions must negotiate.
             for v in (ssl.TLSVersion.TLSv1_2,ssl.TLSVersion.TLSv1_3):
                 ctx.minimum_version=ctx.maximum_version=v
