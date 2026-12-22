@@ -97,8 +97,25 @@ if (contentConfig && typeof contentConfig.giftHelpUrl === 'string' && contentCon
 
           try {
             const url = `${this.baseApi}/address/${this.fundingAddress}/txs`;
-            const txs = await fetch(url).then(r => r.json());
-            this.txs = Array.isArray(txs) ? txs : [];
+            const txs = [], seen = new Set();
+            let cursor = null, complete = false;
+            // Exhaust confirmed history before accepting a unique recovery-word match.
+            for (let page = 0; page < 100; page++) {
+              const response = await fetch(url + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
+              if (response.ok === false || response.headers?.get('x-stale') === 'true') throw Error('Gift history temporarily unavailable');
+              const rows = await response.json();
+              if (!Array.isArray(rows) || rows.length > (page ? 25 : 75)) throw Error('Invalid gift history');
+              const confirmed = rows.filter(tx => tx?.status?.confirmed === true);
+              if (confirmed.length > 25 || (page && confirmed.length !== rows.length)) throw Error('Invalid confirmed gift history');
+              for (const tx of rows) {
+                if (!/^[a-f0-9]{64}$/i.test(tx?.txid || '') || seen.has(tx.txid)) throw Error('Incomplete or repeated gift history');
+                seen.add(tx.txid); txs.push(tx);
+              }
+              if (confirmed.length < 25) { complete = true; break; }
+              cursor = confirmed[confirmed.length - 1].txid;
+            }
+            if (!complete) throw Error('Gift history search limit reached; recovery is incomplete');
+            this.txs = txs;
 
             // Collect all transactions that could be the gift creation transaction.
 // Do not trust transaction ordering; the correct candidate will be
@@ -179,6 +196,9 @@ if (this.giftTxCandidates.length === 1) {
             //this can be a heavy operation, let's hold it for now
             //await this.refreshSpentStatuses();
 
+          } catch (error) {
+            this.txs = []; this.giftTxCandidates = []; this.giftTx = null; this.rows = [];
+            this.error = error.message || 'Gift history unavailable. Retry before continuing.';
           } finally {
             this.loading = false;
           }

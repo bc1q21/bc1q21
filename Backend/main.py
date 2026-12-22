@@ -887,12 +887,12 @@ async def _attach_price(
         status["price"] = price
 
 
-async def _fetch_mempool_address_txs(address: str) -> List[Dict[str, Any]]:
+async def _fetch_mempool_address_txs(address: str, cursor: str = None) -> List[Dict[str, Any]]:
     """
     Fetch recent transactions for an address from mempool.space.
     Returns the raw list as provided by mempool (each item: tx object).
     """
-    url = f"https://mempool.space/api/address/{address}/txs"
+    url = f"https://mempool.space/api/address/{address}/txs" + (f"/chain/{cursor}" if cursor else "")
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             r = await client.get(url)
@@ -934,7 +934,7 @@ async def _fetch_mempool_address_txs(address: str) -> List[Dict[str, Any]]:
 
 
 @app.get("/bitcoin/address/{address}/txs")
-async def get_address_txs(address: str, response: Response):
+async def get_address_txs(address: str, response: Response, cursor: str = None):
     """
     Proxy wrapper around mempool.space address TX endpoint with a 15s per-address cache.
 
@@ -948,28 +948,29 @@ async def get_address_txs(address: str, response: Response):
     address = _require_bitcoin_address(address)
     now = datetime.utcnow()
 
-    # If later you add query params (pagination), include them in cache_key.
-    cache_key = address
+    cursor = _require_txid(cursor) if cursor is not None else None
+    source = f"https://mempool.space/api/address/{address}/txs" + (f"/chain/{cursor}" if cursor else "")
+    cache_key = address if cursor is None else f"{address}:{cursor}"
     _prune_address_cache(_txs_cache, now)
     cache = _txs_cache.get(cache_key)
 
     # Serve fresh cache if valid
     if cache and cache.get("value") is not None and cache.get("fetched_at") and (now - cache["fetched_at"] < cache["ttl"]):
-        response.headers["x-source"] = f"https://mempool.space/api/address/{address}/txs"
+        response.headers["x-source"] = source
         response.headers["x-cached"] = "true"
         response.headers["x-fetched-at"] = cache["fetched_at"].isoformat() + "Z"
         return cache["value"]
 
     # Refresh cache
     try:
-        data = await _fetch_mempool_address_txs(address)
+        data = await _fetch_mempool_address_txs(address, cursor) if cursor else await _fetch_mempool_address_txs(address)
         _txs_cache[cache_key] = {
             "value": data,
             "fetched_at": now,
             "ttl": _TXS_TTL
         }
         _prune_address_cache(_txs_cache, now)
-        response.headers["x-source"] = f"https://mempool.space/api/address/{address}/txs"
+        response.headers["x-source"] = source
         response.headers["x-cached"] = "false"
         response.headers["x-fetched-at"] = now.isoformat() + "Z"
         return data
@@ -977,7 +978,7 @@ async def get_address_txs(address: str, response: Response):
         # On upstream error, serve stale cache if available
         # without exposing upstream exception details.
         if cache and cache.get("value") is not None:
-            response.headers["x-source"] = f"https://mempool.space/api/address/{address}/txs"
+            response.headers["x-source"] = source
             response.headers["x-cached"] = "true"
             response.headers["x-stale"] = "true"
             response.headers["x-warning"] = "Live transaction data is temporarily unavailable."
