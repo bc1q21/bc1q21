@@ -45,7 +45,7 @@ class BtcBackendClient {
                 cache: 'no-store',
                 ...this.fetchOptions
             });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            if (!resp.ok) { const data = await resp.json().catch(() => ({})); throw new Error(typeof data?.detail === 'string' ? data.detail : `Bitcoin information unavailable (HTTP ${resp.status}).`); }
             const utxos = await resp.json();
             
             // Expected shape: [{ txid, vout, status:{confirmed, block_height, ...}, value }]
@@ -82,7 +82,7 @@ class BtcBackendClient {
                 cache: 'no-store',
                 ...this.fetchOptions
             });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            if (!resp.ok) { const data = await resp.json().catch(() => ({})); throw new Error(typeof data?.detail === 'string' ? data.detail : `Bitcoin information unavailable (HTTP ${resp.status}).`); }
 
             const data = await resp.json();
             return { success: true, ...data };
@@ -103,24 +103,23 @@ class BtcBackendClient {
             this.loading = true;
             const url = this._join(this.broadcastPath);
             const resp = await fetch(url, {
+                ...this.fetchOptions,
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...(this.fetchOptions.headers || {}) },
-                body: JSON.stringify({ hex }),
-                ...this.fetchOptions
+                headers: { ...(this.fetchOptions.headers || {}), 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hex })
             });
             const data = await resp.json().catch(() => ({}));
             
             if (!resp.ok) {
-                // Try to surface backend message
-                //return { success: false, error: data?.error || `HTTP ${resp.status}` };  //EBORJA remove comment
+                return { success: false, error: typeof data?.detail === 'string' ? data.detail : `Transaction submission not confirmed (HTTP ${resp.status}). Check status before retrying.` };
             }
             
-            if (data?.txid) return { success: true, txid: data.txid };
+            if (typeof data?.txid === 'string' && /^[0-9a-f]{64}$/i.test(data.txid)) return { success: true, txid: data.txid };
             if (data?.error) return { success: false, error: data.error };
             
-            return { success: false, error: 'Unknown broadcast response' };
+            return { success: false, error: 'Transaction submission not confirmed. Check status before retrying.' };
         } catch (err) {
-            return { success: false, error: err.message };
+            return { success: false, error: 'Transaction submission could not be confirmed. Check status before retrying.' };
         } finally {
             this.loading = false;
         }
