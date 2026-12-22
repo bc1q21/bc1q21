@@ -3,6 +3,8 @@ from pydantic import BaseModel
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 import os
+import asyncio
+from functools import lru_cache
 import math
 import re
 import httpx
@@ -102,38 +104,6 @@ GIFT_CARD_QR = {
 def read_root():
     return {"message": "Home of www.bc1q21.com"}
 
-
-@app.get("/bitcoin/getblockchaininfo")
-async def get_blockchain_info():
-    rpc_url = os.environ["BITCOIN_RPC_URL"]
-    rpc_user = os.environ["RPC_USER"]
-    rpc_password = os.environ["RPC_PASSWORD"]
-
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                rpc_url,
-                json={
-                    "jsonrpc": "1.0",
-                    "id": "bc1q21",
-                    "method": "getblockchaininfo",
-                    "params": []
-                },
-                auth=(rpc_user, rpc_password),
-                timeout=10.0
-            )
-            response.raise_for_status()
-            return response.json()["result"]
-    except httpx.HTTPError:
-        raise HTTPException(
-            status_code=502,
-            detail="Unable to communicate with the Bitcoin service."
-        )
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to retrieve blockchain information."
-        )
 
 async def _bitcoin_rpc(method: str, params: list):
     rpc_url = os.environ["BITCOIN_RPC_URL"]
@@ -259,6 +229,44 @@ async def bitcoin_fee_estimate():
         "source": "Bitcoin Core",
     }
 
+# Read-only provider calls: at most one transient retry, never retry a broadcast.
+async def _public_get(client, url):
+    for attempt in range(2):
+        try:
+            response = await client.get(url)
+            if response.status_code == 404:
+                raise HTTPException(status_code=404, detail="Bitcoin information not found.")
+            if response.status_code >= 500 and attempt == 0:
+                await asyncio.sleep(0.2)
+                continue
+            response.raise_for_status()
+            return response
+        except (httpx.TimeoutException, httpx.NetworkError):
+            if attempt:
+                raise
+            await asyncio.sleep(0.2)
+
+
+# Join identical cache refreshes, without allowing a cancelled waiter to cancel others.
+_address_inflight = {}
+_ADDRESS_INFLIGHT_MAX = 64
+
+async def _shared_address_lookup(key, fetch):
+    task = _address_inflight.get(key)
+    if task is None:
+        if len(_address_inflight) >= _ADDRESS_INFLIGHT_MAX:
+            raise RuntimeError("Too many simultaneous public lookups.")
+        task = asyncio.create_task(fetch())
+        _address_inflight[key] = task
+        def finished(done):
+            if _address_inflight.get(key) is done:
+                _address_inflight.pop(key, None)
+            if not done.cancelled():
+                done.exception()
+        task.add_done_callback(finished)
+    return await asyncio.shield(task)
+
+
 @app.get("/bitcoin/tx/{txid}/hex")
 async def get_tx_hex(txid: str):
     """
@@ -268,9 +276,10 @@ async def get_tx_hex(txid: str):
     try:
         url = f"https://mempool.space/api/tx/{txid}/hex"
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(url)
-            resp.raise_for_status()
+            resp = await _public_get(client, url)
             return {"txid": txid, "hex": resp.text.strip()}
+    except HTTPException:
+        raise
     except httpx.HTTPError:
         raise HTTPException(
             status_code=502,
@@ -313,7 +322,7 @@ async def send_raw_transaction(raw: RawTx):
             if data.get("error"):
                 raise HTTPException(
                     status_code=400,
-                    detail="Transaction was rejected by the Bitcoin network."
+                    detail={-26: "Transaction was rejected by Bitcoin validation.", -25: "Transaction inputs could not be accepted.", -27: "Transaction is already known to Bitcoin Core."}.get(data["error"].get("code") if isinstance(data["error"], dict) else None, "Transaction was rejected by the Bitcoin network.")
                 )
             return {"txid": data.get("result")}
     except HTTPException:
@@ -321,62 +330,14 @@ async def send_raw_transaction(raw: RawTx):
     except httpx.HTTPError:
         raise HTTPException(
             status_code=502,
-            detail="Unable to communicate with the Bitcoin service."
+            detail="Transaction submission could not be confirmed. Check the transaction status before retrying."
         )
     except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Unable to submit transaction."
+            detail="Transaction submission could not be confirmed. Check the transaction status before retrying."
         )
 
-
-@app.get("/bitcoin/scan-utxos")
-async def scan_utxos(address: str = Query(..., description="P2SH address to scan")):
-    address = _require_bitcoin_address(address)
-    rpc_url = os.environ["BITCOIN_RPC_URL"]
-    rpc_user = os.environ["RPC_USER"]
-    rpc_password = os.environ["RPC_PASSWORD"]
-
-    try:
-        async with httpx.AsyncClient() as client:
-            scan_resp = await client.post(
-                rpc_url,
-                json={
-                    "jsonrpc": "1.0",
-                    "id": "scan",
-                    "method": "scantxoutset",
-                    "params": ["start", [{"desc": f"addr({address})"}]]
-                },
-                auth=(rpc_user, rpc_password),
-                timeout=20.0
-            )
-            scan_resp.raise_for_status()
-            confirmed_utxos = scan_resp.json().get("result", {}).get("unspents", [])
-
-            return {
-                "address": address,
-                "utxos": [
-                    {
-                        "source": "confirmed",
-                        "txid": utxo["txid"],
-                        "vout": utxo["vout"],
-                        "amount": utxo["amount"],
-                        "height": utxo.get("height", 0)
-                    }
-                    for utxo in confirmed_utxos
-                ]
-            }
-
-    except httpx.HTTPError:
-        raise HTTPException(
-            status_code=502,
-            detail="Unable to communicate with the Bitcoin service."
-        )
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to retrieve UTXO information."
-        )
 
 def _create_giftcard_overlay(page_width: float, page_height: float, recipient_url: str) -> PdfReader:
     qr_img = qrcode.QRCode(
@@ -418,6 +379,11 @@ def _create_giftcard_overlay(page_width: float, page_height: float, recipient_ur
     return PdfReader(overlay_buffer)
 
 
+@lru_cache(maxsize=1)
+def _giftcard_template_bytes() -> bytes:
+    return GIFT_CARD_TEMPLATE.read_bytes()
+
+
 def _build_giftcard_pdf_bytes(recipient_url: str) -> io.BytesIO:
     if not recipient_url:
         raise ValueError("recipientUrl query parameter is required.")
@@ -426,7 +392,7 @@ def _build_giftcard_pdf_bytes(recipient_url: str) -> io.BytesIO:
     if not GIFT_CARD_TEMPLATE.exists():
         raise FileNotFoundError("Gift card template is missing on the server.")
 
-    with GIFT_CARD_TEMPLATE.open("rb") as template_file:
+    with io.BytesIO(_giftcard_template_bytes()) as template_file:
         template_reader = PdfReader(template_file)
         writer = PdfWriter()
 
@@ -462,10 +428,7 @@ async def build_giftcard_pdf(
     request: Request,
     address: str = Query(..., description="Funding address used to build the recipient URL.")
 ):
-    address_value = address.strip()
-
-    if not address_value:
-        raise HTTPException(status_code=400, detail="Address is required to build the giftcard PDF.")
+    address_value = _require_bitcoin_address(address.strip())
 
     base_url = str(request.base_url).rstrip("/")
     recipient_url = f"{base_url}/app/gift/?address={quote_plus(address_value)}"
@@ -691,8 +654,7 @@ async def _fetch_mempool_address_utxos(address: str) -> List[Dict[str, Any]]:
     url = f"https://mempool.space/api/address/{address}/utxo"
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.get(url)
-            r.raise_for_status()
+            r = await _public_get(client, url)
             data = r.json()
             # Basic sanity check: mempool returns a list; empty list means no spendable UTXOs
             if not isinstance(data, list):
@@ -709,8 +671,7 @@ async def get_transaction_outspends(txid: str, response: Response):
         raise HTTPException(status_code=422, detail="Invalid transaction ID.")
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            upstream = await client.get(f"https://mempool.space/api/tx/{txid}/outspends")
-            upstream.raise_for_status()
+            upstream = await _public_get(client, f"https://mempool.space/api/tx/{txid}/outspends")
             data = upstream.json()
     except (httpx.HTTPError, ValueError):
         raise HTTPException(status_code=502, detail="Outspend status temporarily unavailable.")
@@ -749,7 +710,8 @@ async def get_address_utxos(address: str, response: Response):
 
     # Refresh cache
     try:
-        data = await _fetch_mempool_address_utxos(address)
+        data = await _shared_address_lookup(("utxo", address), lambda: _fetch_mempool_address_utxos(address))
+        now = datetime.utcnow()
         _utxo_cache[address] = {
             "value": data,
             "fetched_at": now,
@@ -895,8 +857,7 @@ async def _fetch_mempool_address_txs(address: str, cursor: str = None) -> List[D
     url = f"https://mempool.space/api/address/{address}/txs" + (f"/chain/{cursor}" if cursor else "")
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.get(url)
-            r.raise_for_status()
+            r = await _public_get(client, url)
             data = r.json()
             if not isinstance(data, list):
                 raise ValueError("Unexpected response shape (expected a list)")
@@ -963,7 +924,8 @@ async def get_address_txs(address: str, response: Response, cursor: str = None):
 
     # Refresh cache
     try:
-        data = await _fetch_mempool_address_txs(address, cursor) if cursor else await _fetch_mempool_address_txs(address)
+        data = await _shared_address_lookup(("txs", cache_key), lambda: _fetch_mempool_address_txs(address, cursor) if cursor else _fetch_mempool_address_txs(address))
+        now = datetime.utcnow()
         _txs_cache[cache_key] = {
             "value": data,
             "fetched_at": now,
