@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 source = pathlib.Path(__file__).resolve().parents[1] / "Backend/main.py"
 tree = ast.parse(source.read_text())
-functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in ("_require_txid","get_address_txs","_fetch_mempool_address_txs")]
+functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in ("_require_txid","get_address_txs","_fetch_mempool_address_txs","_shared_address_lookup")]
 for f in functions:
     f.decorator_list = []
 class HTTPException(Exception):
@@ -25,7 +25,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         async def fetch(address,cursor=None):
             calls.append((address,cursor))
             return [{"cursor":cursor}]
-        g={"datetime":datetime.datetime,"_require_bitcoin_address":lambda a:a,"_txs_cache":{},"_prune_address_cache":lambda *a:None,"_TXS_TTL":datetime.timedelta(seconds=15),"HTTPException":HTTPException,"Response":Response,"_TXID_RE":re.compile(r"^[a-fA-F0-9]{64}$"),"List":List,"Dict":Dict,"Any":Any}
+        g={"asyncio":asyncio,"_address_inflight":{},"_ADDRESS_INFLIGHT_MAX":64,"datetime":datetime.datetime,"_require_bitcoin_address":lambda a:a,"_txs_cache":{},"_prune_address_cache":lambda *a:None,"_TXS_TTL":datetime.timedelta(seconds=15),"HTTPException":HTTPException,"Response":Response,"_TXID_RE":re.compile(r"^[a-fA-F0-9]{64}$"),"List":List,"Dict":Dict,"Any":Any}
         exec(compile(ast.Module(body=functions,type_ignores=[]),str(source),"exec"),g)
         g["_fetch_mempool_address_txs"]=fetch
         handler=g["get_address_txs"]; cursor="a"*64
