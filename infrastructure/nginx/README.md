@@ -66,3 +66,5 @@ rate limits, TLS/renewal and header behavior. Documentation changes are not perm
 to copy this mixed-context reference wholesale or reload nginx. Earlier Webflow embedded
 font/CSP and fallback-font observations are documented qualifications, not changes
 introduced by this housekeeping proposal. No new header/browser enforcement test was run.
+
+The contact origin map belongs in the http context alongside the rate-limit zones; the retired public node routes return 410 and are absent from the backend. Apply only after comparing the installed configuration, and run nginx -t and the local fixture before activation.
