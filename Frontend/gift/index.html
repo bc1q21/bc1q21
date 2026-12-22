@@ -73,6 +73,7 @@
       <article class="callout" style="background:#101828;color:#fff;text-align:center">
         <div class="small" style="color:rgba(255,255,255,.8);letter-spacing:.08em;text-transform:uppercase">Your Total Gift
           Value</div>
+        <div class="small" x-show="!unlocked">Unverified preview — unlock your gift to confirm its details.</div>
         <div style="font-size:2.25rem;font-weight:700;margin:.2rem 0" class="mono"
           x-text="totalBTC.toFixed(8) + ' BTC'"></div>
         <div class="small" style="color:rgba(255,255,255,.8)">
@@ -272,9 +273,9 @@
   </script>
   <!-- Content config: no integrity — client updates this file freely -->
   <script src="../CryptoManager.js" integrity="sha384-NmUwxsKQb8gHlDRMQMmqDouQmV/pJI5eIaxmbDnR3jjfWRZIXGdVHMzCtrtcRdNT" crossorigin="anonymous"></script>
-  <script src="../BtcBackendClient.js" integrity="sha384-VIWHhR63/7H1B5Mmqv15R8UPb8kBHtsuQAjXyE8EhQoiuqNs1TKmgYxkz0XqHKli" crossorigin="anonymous"></script>
+  <script src="../BtcBackendClient.js" integrity="sha384-q1NmKMjEN/z8mgpAstOuf/JPgNEfXrFKC229eusQsitVBLXD9mrsv4+XS6+RLOao" crossorigin="anonymous"></script>
 
-  <script src="gift-h08.js" integrity="sha384-aZuYGw6RIeEFOoR3AY8g37GJBRGhD5LiLiQb8X9fHDDacFqvI6H1TQ4qzH5ac3WB" crossorigin="anonymous"></script>
+  <script src="gift-h08.js" integrity="sha384-bPikylsA5hg3ss47u9NyaOpkdSwsWjAEVeChUNqEm9Mv9LR5rQzIemhBCYgs4yLD" crossorigin="anonymous"></script>
 </body>
 
 </html>
