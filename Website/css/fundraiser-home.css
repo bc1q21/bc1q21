@@ -32,7 +32,7 @@
 .mobile-menu-actions > .button:hover { background-color: #f0e6d6; color: #000; }
 .fundraiser-actions > .button:focus-visible,
 .mobile-menu-actions > .button:focus-visible { outline: 2px solid #365b6e; outline-offset: 3px; }
-.fundraiser-nav-link .link-text { color: #365b6e; font-weight: 600; white-space: nowrap; }
+.fundraiser-nav-link .link-text { color: #0000ee; font-weight: 600; white-space: nowrap; }
 .mobile-menu-actions > .gift-action,
 .mobile-menu-actions > .fundraiser-action {
   box-sizing: border-box;
@@ -46,8 +46,10 @@
 }
 @media screen and (min-width: 992px) {
   .header > .w-container > section { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-  .header .navigation-right { margin-top: 0; min-width: 0; flex: 1 1 auto; }
-  .header .navigation-menu { justify-content: flex-end; flex-wrap: wrap; }
+  .header .navigation-right { margin-top: 0; margin-right: 0; min-width: 0; flex: 1 1 auto; }
+  .header .navigation-menu { justify-content: flex-end; flex-wrap: nowrap; gap: 6px; }
+  .header .navigation-menu > .navigation-link { flex: 0 0 auto; padding-inline: 4px; white-space: nowrap; }
+  .header .navigation-menu .link-text { font-size: 1rem; }
   .header .site-logo { flex: 0 0 auto; }
 }
 @media screen and (max-width: 479px) {
