@@ -26,6 +26,7 @@
 .fundraiser-actions > .button,
 .mobile-menu-actions > .button {
   box-sizing: border-box;
+  position: static;
   display: flex;
   align-items: center;
   justify-content: center;
