@@ -65,7 +65,62 @@ def static_path(path,website):
     if p.is_relative_to(folder.resolve()) and p.is_file():return p
     return None
 
-def run(browser,website,viewport,font_fixture,baseline=False):
+def check_product_actions(page, viewport):
+    expected=[
+        ('Create a Gift','https://www.bc1q21.com/app/','rgb(255, 165, 0)','rgb(0, 0, 0)'),
+        ('Create a Fundraiser','https://fundraiser.bc1q21.com/web/index.html','rgb(255, 255, 255)','rgb(54, 91, 110)'),
+        ('Professional','https://professional.bc1q21.com','rgb(86, 95, 102)','rgb(255, 255, 255)'),
+    ]
+    def check_group(group, horizontal):
+        group.scroll_into_view_if_needed()
+        page.wait_for_timeout(650)
+        items=group.locator(':scope > a').evaluate_all("""els=>els.map(a=>{
+            const r=a.getBoundingClientRect(),s=getComputedStyle(a);
+            return {text:a.textContent.trim(),href:a.getAttribute('href'),
+                x:r.x,y:r.y,w:r.width,h:r.height,bg:s.backgroundColor,
+                color:s.color,radius:parseFloat(s.borderTopLeftRadius),
+                clipped:a.scrollWidth>a.clientWidth+1}
+        })""")
+        assert [(a['text'],a['href'],a['bg'],a['color']) for a in items]==expected,items
+        for a in items:
+            assert a['h']>=44 and a['radius']>=22 and not a['clipped'],a
+            assert a['x']>=-1 and a['x']+a['w']<=viewport['width']+1,a
+            assert abs(a['w']-items[0]['w'])<2 and abs(a['h']-items[0]['h'])<2,items
+        for a,b in zip(items,items[1:]):
+            if horizontal:
+                assert abs(a['y']-b['y'])<2 and b['x']>=a['x']+a['w']+8,items
+            else:
+                assert abs(a['x']-b['x'])<2 and b['y']>=a['y']+a['h']+8,items
+    groups=page.locator('.hero-buttons-wrap.fundraiser-actions')
+    assert groups.count()==2
+    for group in groups.all():
+        # Desktop and tablet switch based on available space in the actual
+        # hero column; typical portrait phones must always stack.
+        width=group.locator('..').evaluate('el=>el.getBoundingClientRect().width')
+        if viewport['width']>=1280:assert width>=520,width
+        if viewport['width']<=430:assert width<520,width
+        check_group(group,width>=520)
+    if viewport['width']<=991:
+        page.evaluate('window.scrollTo(0,0)')
+        page.wait_for_timeout(1100)
+        page.locator('.burger-menu').click()
+        page.wait_for_timeout(850)
+        menu=page.locator('.mobile-menu')
+        assert menu.is_visible()
+        check_group(page.locator('.mobile-menu-actions'),False)
+        box=menu.bounding_box()
+        assert box and box['x']>=-1 and box['x']+box['width']<=viewport['width']+1,box
+        page.locator('.burger-menu').click()
+        menu.wait_for(state='hidden',timeout=3000)
+    else:
+        nav=page.locator('.navigation-menu')
+        assert nav.is_visible() and nav.locator('a').count()==7
+        for _,href,_,_ in expected:
+            assert nav.locator(f'a[href="{href}"]').count()==1
+    print(f"PASS: {viewport['width']}px home product actions, exact destinations, equal sizes, colors and responsive alignment")
+
+
+def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_only=False):
     ctx=browser.new_context(viewport=viewport,service_workers='block')
     denied=[]; internal=[]; contacts=[]; csp=[]; errors=[]; font_responses=[]; statuses=[]
     def respond(route):
@@ -120,6 +175,15 @@ def run(browser,website,viewport,font_fixture,baseline=False):
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.on('response',lambda response:statuses.append(response.status) if response.request.resource_type in ('script','stylesheet','font') and urlsplit(response.url).scheme in ('http','https') else None)
     page.add_init_script("window.__violations=[];document.addEventListener('securitypolicyviolation', e=>window.__violations.push([e.effectiveDirective,e.blockedURI]));")
+    if homepage_actions_only:
+        assert page.goto(BASE+'/',wait_until='load').status==200
+        page.evaluate("""Promise.all([document.fonts.load('400 16px Unbounded'),document.fonts.load('400 16px "Work Sans"'),document.fonts.ready])""")
+        page.wait_for_timeout(1200)
+        assert page.evaluate("typeof window.jQuery === 'function' && !!window.Webflow")
+        check_product_actions(page,viewport)
+        assert not errors and all(x==200 for x in statuses),errors
+        ctx.close()
+        return
     measurements={}
     for path in PAGES:
         response=page.goto(BASE+path,wait_until='load');assert response.status==200
@@ -198,11 +262,15 @@ def main():
     if '--baseline' not in sys.argv or '--font-fixture' not in sys.argv:raise SystemExit('isolated baseline and historical font fixture required')
     old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
     font_fixture=Path(sys.argv[sys.argv.index('--font-fixture')+1]).resolve()
-    source_equivalence(old,ROOT/'Website')
     exe=Path('/usr/bin/google-chrome')
     if not exe.exists():exe=Path('/usr/bin/chromium')
     with sync_playwright() as p:
         b=p.chromium.launch(executable_path=str(exe) if exe.exists() else None,headless=True)
+        for width,height in ((1492,900),(1280,800),(1024,768),(430,932),(390,844),(320,568)):
+            run(b,ROOT/'Website',{'width':width,'height':height},font_fixture,homepage_actions_only=True)
+        # Keep the separate historical security-maintenance equivalence gate
+        # strict. The targeted layout test above is not a replacement.
+        source_equivalence(old,ROOT/'Website')
         negative(b)
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
             m,denied,csp,errors,fonts,statuses,internal=run(b,ROOT/'Website',viewport,font_fixture)
