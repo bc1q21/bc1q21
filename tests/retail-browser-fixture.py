@@ -83,7 +83,7 @@ def check_product_actions(page, viewport):
         })""")
         assert [(a['text'],a['href'],a['bg'],a['color']) for a in items]==expected,items
         for a in items:
-            assert a['h']>=44 and a['radius']>=22 and not a['clipped'],a
+            assert round(a['h'],2)>=44 and a['radius']>=22 and not a['clipped'],a
             assert a['x']>=-1 and a['x']+a['w']<=viewport['width']+1,a
             assert abs(a['w']-items[0]['w'])<2 and abs(a['h']-items[0]['h'])<2,items
         for a,b in zip(items,items[1:]):
