@@ -67,7 +67,7 @@ def static_path(path,website):
 
 def check_product_actions(page, viewport):
     expected=[
-        ('Create a Gift','https://www.bc1q21.com/app/','rgb(255, 165, 0)','rgb(0, 0, 0)'),
+        ('Time-Lock Bitcoin','https://www.bc1q21.com/app/','rgb(255, 165, 0)','rgb(0, 0, 0)'),
         ('Create a Fundraiser','https://fundraiser.bc1q21.com/web/index.html','rgb(255, 255, 255)','rgb(54, 91, 110)'),
         ('Professional','https://professional.bc1q21.com','rgb(86, 95, 102)','rgb(255, 255, 255)'),
     ]
