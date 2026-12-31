@@ -72,7 +72,7 @@
 .fundraiser-nav-link .link-text { color: #0000ee; font-weight: 600; white-space: nowrap; }
 @media screen and (min-width: 992px) {
   .header > .w-container > section { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-  .header .navigation-right { margin-top: 0; margin-right: 0; min-width: 0; flex: 1 1 auto; }
+  .header .navigation-right { align-self: flex-end; margin-top: 0; margin-right: 0; min-width: 0; flex: 1 1 auto; }
   .header .navigation-menu { justify-content: flex-end; flex-wrap: nowrap; gap: 6px; }
   .header .navigation-menu > .navigation-link { flex: 0 0 auto; padding-inline: 4px; white-space: nowrap; }
   .header .navigation-menu .link-text { font-size: 1rem; }
