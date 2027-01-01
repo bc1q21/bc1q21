@@ -120,7 +120,7 @@ def check_product_actions(page, viewport):
     def check_group(group, horizontal):
         group.scroll_into_view_if_needed()
         page.wait_for_timeout(650)
-        items=group.locator(':scope > a').evaluate_all("""els=>els.map(a=>{
+        items=group.locator(':scope > .product-choice > a').evaluate_all("""els=>els.map(a=>{
             const r=a.getBoundingClientRect(),s=getComputedStyle(a);
             return {text:a.textContent.trim(),href:a.getAttribute('href'),
                 x:r.x,y:r.y,w:r.width,h:r.height,bg:s.backgroundColor,
@@ -166,8 +166,124 @@ def check_product_actions(page, viewport):
     print(f"PASS: {viewport['width']}px home product actions, exact destinations, equal sizes, colors and responsive alignment")
 
 
-def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_only=False,historical_keys=False):
-    ctx=browser.new_context(viewport=viewport,service_workers='block')
+
+PRODUCT_GUIDANCE=[
+    ('Time-Lock Bitcoin','Personal Bitcoin Time-Locks','Personal gifting, education funding, scheduled allowances, budgeting and future savings goals.'),
+    ('Fundraiser','Bitcoin Fundraising','Raise Bitcoin for families in need, emergencies, community projects, events and causes.'),
+    ('Professional','Professional Legacy Planning','Estate planning, inheritances and long-term giving with air-gapped signing using Jade Plus.'),
+]
+
+def check_product_information(page,viewport,touch):
+    assert page.locator('.product-choice').count()==9
+    assert page.locator('.product-info-panel').count()==9
+    ids=page.locator('.product-info-panel').evaluate_all('els=>els.map(el=>el.id)')
+    assert len(set(ids))==9 and all(ids)
+    assert page.locator('.product-info-panel:visible').count()==0
+    assert page.evaluate("document.body.classList.contains('product-info-ready')")
+    assert page.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches") != touch
+    # Observe genuine clicks without leaving the isolated test environment. This
+    # does not replace the independent exact link destination/geometry checks.
+    page.evaluate("""() => {
+        window.__productClicks=[];
+        document.addEventListener('click', event => {
+            const link=event.target.closest('.product-choice > a.button');
+            if (link) { window.__productClicks.push(link.getAttribute('href')); event.preventDefault(); }
+        }, true);
+    }""")
+    expected_links=[]
+    def check_group(group):
+        choices=group.locator(':scope > .product-choice')
+        assert choices.count()==3
+        for choice,(label,title,description) in zip(choices.all(),PRODUCT_GUIDANCE):
+            anchor=choice.locator(':scope > a')
+            toggle=choice.locator(':scope > button')
+            panel=choice.locator(':scope > .product-info-panel')
+            assert anchor.inner_text().strip()==label
+            target=panel.get_attribute('id')
+            assert anchor.get_attribute('aria-describedby')==target
+            assert toggle.get_attribute('aria-controls')==target and toggle.get_attribute('aria-label')==f'About {label}'
+            assert panel.get_attribute('role')=='tooltip'
+            assert panel.locator('strong').text_content()==title
+            assert panel.locator('span').text_content()==description
+            assert panel.is_hidden()
+            if touch:
+                assert toggle.is_visible()
+                toggle.scroll_into_view_if_needed()
+                box=toggle.bounding_box()
+                assert box and box['width']>=44 and box['height']>=44,box
+                toggle.tap()
+                assert panel.is_visible() and toggle.get_attribute('aria-expanded')=='true'
+                assert page.url==BASE+'/' and page.evaluate('window.__productClicks.length')==len(expected_links)
+                bounds=panel.bounding_box()
+                assert bounds and bounds['x']>=-1 and bounds['x']+bounds['width']<=viewport['width']+1,bounds
+                toggle.tap()
+                assert panel.is_hidden() and toggle.get_attribute('aria-expanded')=='false'
+                # Opening again and touching outside must dismiss without navigation.
+                toggle.tap()
+                assert panel.is_visible()
+                page.touchscreen.tap(1,1)
+                assert panel.is_hidden()
+                anchor.tap()
+            else:
+                assert toggle.is_hidden()
+                anchor.hover()
+                assert panel.is_visible(),label
+                bounds=panel.bounding_box()
+                assert bounds and bounds['x']>=-1 and bounds['x']+bounds['width']<=viewport['width']+1,bounds
+                panel.hover()
+                assert panel.is_visible(),'bubble must remain open while hovered'
+                page.keyboard.press('Escape')
+                assert panel.is_hidden(),'Escape must dismiss guidance'
+                page.mouse.move(1,1)
+                anchor.focus()
+                page.keyboard.press('Shift+Tab')
+                page.keyboard.press('Tab')
+                assert anchor.evaluate('el=>document.activeElement===el')
+                assert panel.is_visible(),'keyboard focus must show guidance'
+                page.keyboard.press('Escape')
+                assert panel.is_hidden() and anchor.evaluate('el=>document.activeElement===el')
+                anchor.click()
+            expected_links.append(anchor.get_attribute('href'))
+            assert page.evaluate('window.__productClicks')==expected_links
+            assert page.url==BASE+'/'
+            page.keyboard.press('Escape')
+            page.evaluate('document.activeElement.blur()')
+            page.mouse.move(1,1)
+        assert page.locator('.product-info-panel:visible').count()==0
+        # An already open bubble must not remain open when another is selected.
+        a,b=choices.nth(0),choices.nth(1)
+        if touch:
+            a.locator('button').tap()
+            assert a.locator('.product-info-panel').is_visible()
+            b.locator('button').tap()
+        else:
+            a.locator('a').hover()
+            assert a.locator('.product-info-panel').is_visible()
+            b.locator('a').hover()
+        assert a.locator('.product-info-panel').is_hidden()
+        assert b.locator('.product-info-panel').is_visible()
+        page.keyboard.press('Escape')
+        assert page.locator('.product-info-panel:visible').count()==0
+        page.mouse.move(1,1)
+    for group in page.locator('.hero-buttons-wrap.fundraiser-actions').all():
+        check_group(group)
+    if viewport['width']<=991:
+        page.evaluate('window.scrollTo(0,0)')
+        page.wait_for_timeout(600)
+        burger=page.locator('.burger-menu')
+        if touch:burger.tap()
+        else:burger.click()
+        menu=page.locator('.mobile-menu')
+        menu.wait_for(state='visible',timeout=3000)
+        page.wait_for_timeout(850)
+        check_group(page.locator('.mobile-menu-actions'))
+        if touch:burger.tap()
+        else:burger.click()
+        menu.wait_for(state='hidden',timeout=3000)
+    print(f"PASS: {viewport['width']}px {'touch disclosures' if touch else 'hover and keyboard guidance'}, exact descriptions, dismissal, separate direct links")
+
+def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_only=False,historical_keys=False,touch=False):
+    ctx=browser.new_context(viewport=viewport,service_workers='block',has_touch=touch,is_mobile=touch)
     denied=[]; internal=[]; contacts=[]; csp=[]; errors=[]; font_responses=[]; statuses=[]
     def respond(route):
         r=route.request;u=urlsplit(r.url)
@@ -227,12 +343,16 @@ def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_on
         page.wait_for_timeout(1200)
         assert page.evaluate("typeof window.jQuery === 'function' && !!window.Webflow")
         check_product_actions(page,viewport)
+        check_product_information(page,viewport,touch)
         intro=page.locator('p.paragraph.large.intro')
         emphasis=intro.locator('strong').filter(has_text='Create gifts, fundraisers,')
         assert emphasis.count()==1 and emphasis.inner_text().strip()=='Create gifts, fundraisers,'
         assert emphasis.evaluate('el=>Number(getComputedStyle(el).fontWeight)>=600'), 'introductory gifts and fundraisers must remain bold'
         assert 'Create gifts, fundraisers, inheritances, charitable donations, and future payments that unlock on a date you choose.' in intro.inner_text()
-        print(f"PASS: {viewport['width']}px bold gifts and fundraisers introduction")
+        assert 'Time-lock Bitcoin today — to be released days, weeks, months, or even years from now.' in intro.inner_text()
+        assert '1,000 sats — First Release' in intro.inner_text() and '250 sats — Each Additional Release' in intro.inner_text()
+        assert intro.locator('a[href="https://youtu.be/ngfndWiL2tE"]').count()==1
+        print(f"PASS: {viewport['width']}px updated introduction, bold gifts and fundraisers, unchanged pricing and video")
         assert not errors and all(x==200 for x in statuses),errors
         ctx.close()
         return
@@ -350,6 +470,8 @@ def main():
         negative(b)
         for width,height in ((1492,900),(1280,800),(1024,768),(430,932),(390,844),(320,568)):
             run(b,ROOT/'Website',{'width':width,'height':height},font_fixture,homepage_actions_only=True)
+        for width,height in ((430,932),(390,844),(320,568)):
+            run(b,ROOT/'Website',{'width':width,'height':height},font_fixture,homepage_actions_only=True,touch=True)
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
             compare_browser_pair(b,after,before,viewport,font_fixture,historical=True)
             compare_browser_pair(b,ROOT/'Website',approved,viewport,font_fixture)
