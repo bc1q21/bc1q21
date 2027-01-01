@@ -1,0 +1,17 @@
+# Base commit: 9d28030f0eb1f2997c23542ef28af5b6bb06c2e4
+# Owner-approved homepage wording. Keep this exact patch independently reviewed.
+# On intentional future Website edits, review a new explicit patch against a previously merged approved base.
+
+diff --git a/Website/index.html b/Website/index.html
+index 857790d8af7224dd6bd76060e71335157d6920d4..884416b12dcad38f4afc14bfd3365c2f357fffa6 100644
+--- a/Website/index.html
++++ b/Website/index.html
+@@ -100,7 +100,7 @@ <h1 data-w-id="9d5273dc-7a01-78db-627e-5141b0eac83b" style="opacity:0" class="he
+             <div class="overlay-hidden">
+           <p data-w-id="ac86581f-22fa-91ff-6ac4-8faab64f7a78" style="opacity:0" class="paragraph large intro">
+ <strong>Create a gift today that arrives days, weeks, months, or even years from now.</strong><br><br>
+-<strong>Watch the 1-minute overview:</strong> <a href="https://youtu.be/ngfndWiL2tE" target="_blank" rel="noopener noreferrer">▶ Watch on YouTube</a><br><br><strong>Create gifts, </strong>inheritances, charitable donations, and future payments that unlock on a date you choose.<br>
++<strong>Watch the 1-minute overview:</strong> <a href="https://youtu.be/ngfndWiL2tE" target="_blank" rel="noopener noreferrer">▶ Watch on YouTube</a><br><br><strong>Create gifts, fundraisers, </strong>inheritances, charitable donations, and future payments that unlock on a date you choose.<br>
+ ✓ No bank ✓ No custodian<br>
+ ✓ No monthly account ✓ Secured by Bitcoin<br><br>
+ 

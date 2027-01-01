@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
@@ -31,7 +32,7 @@ def approved_homepage(source):
     lines[lines.index(old)]=new
     return b''.join(lines)
 
-def source_equivalence(old,new):
+def historical_source_equivalence(old,new):
     """Exact source identity except the approved integrity attributes and
     identical pinned jQuery location, the disclosure file and Keys wording."""
     original={p.relative_to(old).as_posix() for p in old.rglob('*') if p.is_file()}
@@ -53,7 +54,52 @@ def source_equivalence(old,new):
             expected=expected.replace(ORIGINAL_JQUERY,'js/jquery-3.5.1.min.js').encode()
             assert b==expected,'unexpected markup difference'
         else:assert a==b,'unexpected non-maintenance source change'
-    print('PASS: all original website files preserved except approved Keys line, exact security attributes and byte-identical jQuery relocation; both legacy files exact')
+    print('PASS: frozen historical security-maintenance source proof (approved Keys line, exact SRI additions, byte-identical jQuery relocation, legacy files preserved)')
+
+
+def check_approved_source(expected,candidate):
+    """Require exact website inventory and bytes from an independently assembled
+    approved reference. Never construct expectations from the candidate."""
+    def inventory(root):
+        files={}
+        for path in root.rglob('*'):
+            assert not path.is_symlink(), f'unexpected symbolic link: {path.relative_to(root)}'
+            if path.is_file():
+                files[path.relative_to(root).as_posix()]=hashlib.sha256(path.read_bytes()).hexdigest()
+        return files
+    approved=inventory(expected)
+    actual=inventory(candidate)
+    assert approved, 'approved website reference is empty'
+    missing=sorted(approved.keys()-actual.keys())
+    added=sorted(actual.keys()-approved.keys())
+    changed=sorted(name for name in approved.keys() & actual.keys() if approved[name]!=actual[name])
+    assert not (missing or added or changed), f'unapproved Website changes: added={added}, missing={missing}, modified={changed}'
+    assert hashlib.sha256((candidate/'js/jquery-3.5.1.min.js').read_bytes()).hexdigest()==JQUERY_DIGEST, 'vendored jQuery digest changed'
+    print(f'PASS: exact approved website inventory and bytes ({len(approved)} files)')
+
+def check_approved_source_negative():
+    """Show that added, deleted and altered files cannot silently pass."""
+    with TemporaryDirectory() as tmp:
+        approved=Path(tmp)/'approved'
+        candidate=Path(tmp)/'candidate'
+        approved.mkdir();candidate.mkdir()
+        for root in (approved,candidate):
+            (root/'index.html').write_bytes(b'approved content')
+        def rejects(expected_message):
+            try:
+                check_approved_source(approved,candidate)
+            except AssertionError as exc:
+                assert expected_message in str(exc), str(exc)
+                return
+            raise AssertionError('unapproved source change was accepted')
+        (candidate/'extra.js').write_bytes(b'unapproved script')
+        rejects("added=['extra.js']")
+        (candidate/'extra.js').unlink()
+        (candidate/'index.html').unlink()
+        rejects("missing=['index.html']")
+        (candidate/'index.html').write_bytes(b'tampered content')
+        rejects("modified=['index.html']")
+    print('PASS: source comparison rejects unexpected additions, deletions and byte changes')
 
 def static_path(path,website):
     if path.startswith('/app/'):
@@ -120,7 +166,7 @@ def check_product_actions(page, viewport):
     print(f"PASS: {viewport['width']}px home product actions, exact destinations, equal sizes, colors and responsive alignment")
 
 
-def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_only=False):
+def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_only=False,historical_keys=False):
     ctx=browser.new_context(viewport=viewport,service_workers='block')
     denied=[]; internal=[]; contacts=[]; csp=[]; errors=[]; font_responses=[]; statuses=[]
     def respond(route):
@@ -167,7 +213,7 @@ def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_on
         if p.suffix=='.ttf':font_responses.append(p.name)
         body=p.read_bytes()
         # Let Chromium compute the expected wrapping without relaxing geometry checks.
-        if baseline and p==website/'index.html':
+        if historical_keys and p==website/'index.html':
             body=approved_homepage(body)
         return route.fulfill(status=200,headers={**headers,'content-type':mime},body=body)
     ctx.route('**/*',respond)
@@ -181,6 +227,12 @@ def run(browser,website,viewport,font_fixture,baseline=False,homepage_actions_on
         page.wait_for_timeout(1200)
         assert page.evaluate("typeof window.jQuery === 'function' && !!window.Webflow")
         check_product_actions(page,viewport)
+        intro=page.locator('p.paragraph.large.intro')
+        emphasis=intro.locator('strong').filter(has_text='Create gifts, fundraisers,')
+        assert emphasis.count()==1 and emphasis.inner_text().strip()=='Create gifts, fundraisers,'
+        assert emphasis.evaluate('el=>Number(getComputedStyle(el).fontWeight)>=600'), 'introductory gifts and fundraisers must remain bold'
+        assert 'Create gifts, fundraisers, inheritances, charitable donations, and future payments that unlock on a date you choose.' in intro.inner_text()
+        print(f"PASS: {viewport['width']}px bold gifts and fundraisers introduction")
         assert not errors and all(x==200 for x in statuses),errors
         ctx.close()
         return
@@ -258,30 +310,49 @@ def negative(browser):
     ctx.close()
     print('PASS: browser rejects tampered SRI and unauthorized inline script')
 
+def compare_browser_pair(browser,candidate,reference,viewport,font_fixture,historical=False):
+    # On the historical pair only, render the previously approved Keys wording
+    # into the original snapshot. Keep the original exact fingerprint comparison.
+    # On the live candidate/reference pair, exercise the current creator and
+    # recipient smoke flows once, without funding or exposing recovery material.
+    m,denied,csp,errors,fonts,statuses,internal=run(browser,candidate,viewport,font_fixture,baseline=historical)
+    m0,d0,c0,e0,f0,s0,i0=run(browser,reference,viewport,font_fixture,baseline=True,historical_keys=historical)
+    label='Historical security maintenance' if historical else 'Current approved site'
+    print(label,viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'mock font requests',len(fonts))
+    print('Controlled baseline layout/content/style equality:',sum(m[k]==m0[k] for k in m),'/',len(m))
+    assert not denied and not d0 and not errors and not e0 and all(x==200 for x in statuses+s0),'unexpected request or runtime exception'
+    def known(events):
+        return all((d=='font-src' and u.startswith('data')) or (path=='/security.html' and d=='script-src-elem' and u=='inline') for path,d,u in events)
+    assert known(csp) and known(c0) and Counter(csp)==Counter(c0),'unexpected or changed CSP event'
+    assert m==m0, f'{label}: controlled visual/content/state fingerprint differs'
+    print(f'PASS: {label} {viewport["width"]}px exact controlled fingerprint and synthetic contact flow')
+
 def main():
-    if '--baseline' not in sys.argv or '--font-fixture' not in sys.argv:raise SystemExit('isolated baseline and historical font fixture required')
-    old=Path(sys.argv[sys.argv.index('--baseline')+1]).resolve()
-    font_fixture=Path(sys.argv[sys.argv.index('--font-fixture')+1]).resolve()
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--historical-before',required=True,type=Path)
+    parser.add_argument('--historical-after',required=True,type=Path)
+    parser.add_argument('--approved-website',required=True,type=Path)
+    parser.add_argument('--font-fixture',required=True,type=Path)
+    args=parser.parse_args()
+    before=args.historical_before.resolve()
+    after=args.historical_after.resolve()
+    approved=args.approved_website.resolve()
+    font_fixture=args.font_fixture.resolve()
+    assert len({before,after,approved,ROOT/'Website'})==4, 'reference directories must be distinct'
+    historical_source_equivalence(before,after)
+    check_approved_source_negative()
+    check_approved_source(approved,ROOT/'Website')
     exe=Path('/usr/bin/google-chrome')
     if not exe.exists():exe=Path('/usr/bin/chromium')
     with sync_playwright() as p:
         b=p.chromium.launch(executable_path=str(exe) if exe.exists() else None,headless=True)
+        negative(b)
         for width,height in ((1492,900),(1280,800),(1024,768),(430,932),(390,844),(320,568)):
             run(b,ROOT/'Website',{'width':width,'height':height},font_fixture,homepage_actions_only=True)
-        # Keep the separate historical security-maintenance equivalence gate
-        # strict. The targeted layout test above is not a replacement.
-        source_equivalence(old,ROOT/'Website')
-        negative(b)
         for viewport in ({'width':1440,'height':900},{'width':390,'height':844}):
-            m,denied,csp,errors,fonts,statuses,internal=run(b,ROOT/'Website',viewport,font_fixture)
-            m0,d0,c0,e0,f0,s0,i0=run(b,old,viewport,font_fixture,True)
-            print('Candidate:',viewport['width'],'pages',len(m),'blocked requests',len(denied),'CSP events',len(csp),'page exceptions',len(errors),'mock font requests',len(fonts))
-            print('Controlled baseline layout/content/style equality:',sum(m[k]==m0[k] for k in m),'/',len(m))
-            assert not denied and not d0 and not errors and not e0 and all(x==200 for x in statuses+s0),'unexpected request or runtime exception'
-            def known(events):
-                return all((d=='font-src' and u.startswith('data')) or (path=='/security.html' and d=='script-src-elem' and u=='inline') for path,d,u in events)
-            assert known(csp) and known(c0) and Counter(csp)==Counter(c0),'unexpected or changed CSP event'
-            assert m==m0,'controlled visual/content/state fingerprint differs; defer script change rather than weaken test'
+            compare_browser_pair(b,after,before,viewport,font_fixture,historical=True)
+            compare_browser_pair(b,ROOT/'Website',approved,viewport,font_fixture)
         b.close()
-        print('PASS: controlled desktop/mobile equivalence and synthetic contact, creator and recipient flows')
+        print('PASS: historical security comparison, current approved desktop/mobile equivalence and synthetic contact, creator and recipient flows')
 if __name__=='__main__':main()
