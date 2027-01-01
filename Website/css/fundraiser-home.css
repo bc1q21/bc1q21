@@ -23,9 +23,10 @@
   align-items: stretch;
   gap: 10px;
 }
-.fundraiser-actions > .button,
-.mobile-menu-actions > .button {
+.fundraiser-actions > .product-choice > .button,
+.mobile-menu-actions > .product-choice > .button {
   box-sizing: border-box;
+  flex: 1 0 auto;
   position: static;
   display: flex;
   align-items: center;
@@ -43,32 +44,32 @@
   text-align: center;
   text-decoration: none;
 }
-.fundraiser-actions > .gift-action,
-.mobile-menu-actions > .gift-action { background-color: orange; color: #000; }
-.fundraiser-actions > .fundraiser-action,
-.mobile-menu-actions > .fundraiser-action {
+.fundraiser-actions > .product-choice > .gift-action,
+.mobile-menu-actions > .product-choice > .gift-action { background-color: orange; color: #000; }
+.fundraiser-actions > .product-choice > .fundraiser-action,
+.mobile-menu-actions > .product-choice > .fundraiser-action {
   background-color: #fff;
   border-color: #365b6e;
   color: #365b6e;
 }
-.fundraiser-actions > .professional-action,
-.mobile-menu-actions > .professional-action {
+.fundraiser-actions > .product-choice > .professional-action,
+.mobile-menu-actions > .product-choice > .professional-action {
   background-color: #565f66;
   color: #fff;
 }
-.mobile-menu-actions > .professional-action { border-color: #fff; }
-.fundraiser-actions > .button:hover,
-.mobile-menu-actions > .button:hover {
+.mobile-menu-actions > .product-choice > .professional-action { border-color: #fff; }
+.fundraiser-actions > .product-choice > .button:hover,
+.mobile-menu-actions > .product-choice > .button:hover {
   background-color: #f0e6d6;
   border-color: transparent;
   color: #000;
 }
-.fundraiser-actions > .button:focus-visible,
-.mobile-menu-actions > .button:focus-visible {
+.fundraiser-actions > .product-choice > .button:focus-visible,
+.mobile-menu-actions > .product-choice > .button:focus-visible {
   outline: 2px solid #365b6e;
   outline-offset: 3px;
 }
-.mobile-menu-actions > .button:focus-visible { outline-color: #fff; }
+.mobile-menu-actions > .product-choice > .button:focus-visible { outline-color: #fff; }
 .fundraiser-nav-link .link-text { color: #0000ee; font-weight: 600; white-space: nowrap; }
 @media screen and (min-width: 992px) {
   .header > .w-container > section { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
@@ -91,5 +92,96 @@
   .header .mobile-menu-wrapper {
     margin-right: 0;
     padding: 24px;
+  }
+}
+
+/* Product guidance: an overlay on hover/focus, a separate disclosure on touch.
+   All product anchors remain direct links. Closed guidance takes no layout space. */
+.product-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.product-choice.is-info-open { z-index: 5; }
+.hero-details-wrap > .button-wrap.product-info-open { position: relative; z-index: 5; }
+.product-info-toggle { display: none; }
+.product-info-panel[hidden] { display: none !important; }
+.product-info-panel {
+  position: absolute;
+  z-index: 6;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(272px, calc(100vw - 24px));
+  padding: .75rem .85rem;
+  border: 1px solid #365b6e;
+  border-radius: 12px;
+  background: #fff;
+  color: #365b6e;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .16);
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 400;
+  text-align: left;
+}
+.product-info-panel strong { display: block; margin-bottom: .3rem; font-weight: 700; }
+.product-info-panel span { display: block; }
+.product-info-panel[data-placement="above"] { top: auto; bottom: 100%; }
+.mobile-menu-actions .product-info-panel {
+  position: static;
+  transform: none;
+  width: 100%;
+  margin-top: 6px;
+  box-shadow: none;
+}
+@media (hover: none), (pointer: coarse) {
+  .product-info-ready .product-choice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(44px, 1fr) auto;
+  }
+  .product-info-ready .product-choice > .button {
+    grid-area: 1 / 1;
+    align-self: stretch;
+    padding-inline-end: 44px;
+  }
+  .product-info-ready .product-info-toggle {
+    position: relative;
+    grid-area: 1 / 1;
+    align-self: center;
+    justify-self: end;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 100%;
+    background: transparent;
+    color: #365b6e;
+    cursor: pointer;
+  }
+  .product-info-toggle span {
+    display: grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    font: 700 12px/1 Arial, sans-serif;
+  }
+  .product-choice > .gift-action + .product-info-toggle { color: #000; }
+  .product-choice > .professional-action + .product-info-toggle { color: #fff; }
+  .product-info-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+  .product-info-panel {
+    grid-area: 2 / 1;
+    position: static;
+    transform: none;
+    width: 100%;
+    margin-top: 6px;
+    box-shadow: none;
   }
 }
