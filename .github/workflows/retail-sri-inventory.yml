@@ -33,7 +33,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          fetch-depth: 30
+          # Immutable historical and approved references must remain available.
+          fetch-depth: 0
       - name: Install fixture dependencies
         run: |
           sudo apt-get update -qq
@@ -42,10 +43,32 @@ jobs:
           /tmp/retail-test-venv/bin/pip install playwright==1.62.0
       - name: Test complete split reference on loopback
         run: python3 tests/retail-nginx-fixture.py
-      - name: Test desktop and mobile in intercepted browser
+      - name: Test desktop and mobile against frozen historical and approved current references
         if: ${{ !cancelled() }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
-          mkdir -p /tmp/retail-before /tmp/retail-font-fixture
-          git archive bd7efecdc45d37414436df65cd71fe5f11cea1d9 Website | tar -x -C /tmp/retail-before
-          git archive bf92da4e29525aa924d611a66253236d512e043f Website/fonts Website/css/local-fonts.css | tar -x -C /tmp/retail-font-fixture
-          /tmp/retail-test-venv/bin/python tests/retail-browser-fixture.py --baseline /tmp/retail-before/Website --font-fixture /tmp/retail-font-fixture
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -p "$work"/{historical-before,historical-after,approved,font-fixture}
+          # Preserve the original maintenance comparison at fixed historical commits.
+          git archive bd7efecdc45d37414436df65cd71fe5f11cea1d9 Website | tar -x -C "$work/historical-before"
+          git archive eb386ce4fcfaa0297769add8bba1c1acda461832 Website | tar -x -C "$work/historical-after"
+          git archive bf92da4e29525aa924d611a66253236d512e043f Website/fonts Website/css/local-fonts.css | tar -x -C "$work/font-fixture"
+          # Assemble expected current site independently: previously merged
+          # reviewed checkpoint plus the checked-in, explicitly approved patch.
+          # Future intentional website edits must update this patch/reference
+          # in the same PR; never regenerate expectations automatically in CI.
+          patch="$GITHUB_WORKSPACE/tests/retail-approved-website.patch"
+          approved_ref=$(sed -n '1s/^# Base commit: //p' "$patch")
+          [[ "$approved_ref" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$approved_ref" "$PR_BASE_SHA"
+          git archive "$approved_ref" Website | tar -x -C "$work/approved"
+          git -C "$work/approved" apply --check --whitespace=error-all "$patch"
+          git -C "$work/approved" apply --whitespace=error-all "$patch"
+          /tmp/retail-test-venv/bin/python tests/retail-browser-fixture.py \
+            --historical-before "$work/historical-before/Website" \
+            --historical-after "$work/historical-after/Website" \
+            --approved-website "$work/approved/Website" \
+            --font-fixture "$work/font-fixture"
