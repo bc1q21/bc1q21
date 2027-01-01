@@ -160,7 +160,7 @@ index f316b0690d12ae6a8d2e9b5e662d5bbaac46d8b0..ca9dabbca5e04b2bc988b3b3cbc9806b
 +  }
 +}
 diff --git a/Website/index.html b/Website/index.html
-index 884416b12dcad38f4afc14bfd3365c2f357fffa6..a08fa835fdfab79285cc97367da31595800b5c04 100644
+index 884416b12dcad38f4afc14bfd3365c2f357fffa6..7f20465b94c70173db3a3696bbca095e20f7013e 100644
 --- a/Website/index.html
 +++ b/Website/index.html
 @@ -9,7 +9,7 @@
@@ -354,15 +354,15 @@ index 884416b12dcad38f4afc14bfd3365c2f357fffa6..a08fa835fdfab79285cc97367da31595
    </div>
    <script src="js/jquery-3.5.1.min.js" type="text/javascript" integrity="sha256-9/aliU8dGd2tb6OSsuzixeV4y/faTqgFtohetphbbj0=" crossorigin="anonymous"></script>
    <script src="js/webflow.js" type="text/javascript" integrity="sha384-WmcrZVKGK5Nb4dY3yZj4O9gE74azM+GBla1YRZFsmQvz3Stt3nGwQ89XHcOpV6GM"></script>
-+  <script src="js/home-product-info.js" type="text/javascript" integrity="sha384-Wnf/vpL/5lOW7Nk1bSxq353LY1u+gsmfTInjI5WWAwBYl7CkryM2j6uDzTj3FP7P"></script>
++  <script src="js/home-product-info.js" type="text/javascript" integrity="sha384-ZtUp1CMomOJcgoD0jyJ1Lgi+u3R/NKc3o7UAREZSktkxJV3UwVcRlquedPTlRxhp"></script>
  </body>
  </html>
 diff --git a/Website/js/home-product-info.js b/Website/js/home-product-info.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..26dac67ca2706c0f123efe5408bf7e25e413172b
+index 0000000000000000000000000000000000000000..e37406f6d5f3070a9d00206f955d700896513f58
 --- /dev/null
 +++ b/Website/js/home-product-info.js
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +/* Homepage product guidance. No network, storage, form or transaction access. */
 +(() => {
 +  'use strict';
@@ -419,18 +419,22 @@ index 0000000000000000000000000000000000000000..26dac67ca2706c0f123efe5408bf7e25
 +      if (anchor.matches(':focus-visible')) open(entry, 'focus');
 +    });
 +    choice.addEventListener('focusout', event => {
-+      if (active === entry && reason !== 'hover' && !choice.contains(event.relatedTarget)) close();
++      // A touch disclosure stays open until a completed click or Escape. Closing
++      // it on focusout could move the next touch target before its click fires.
++      if (active === entry && reason === 'focus' && !choice.contains(event.relatedTarget)) close();
 +    });
 +    toggle.addEventListener('click', () => {
 +      if (active === entry && reason === 'toggle') close();
 +      else open(entry, 'toggle');
 +    });
 +  }
-+  document.addEventListener('pointerdown', event => {
++  // Wait for the click: dismissing at pointerdown can shift an inline bubble's
++  // neighboring button before the user finishes tapping it.
++  document.addEventListener('click', event => {
 +    if (active && !active.choice.contains(event.target)) close();
 +  });
 +  document.addEventListener('keydown', event => {
-+    if (event.key === 'Escape' && active) close();
++    if (active && (event.key === 'Escape' || (event.key === 'Tab' && reason === 'toggle'))) close();
 +  });
 +  if (typeof canHover.addEventListener === 'function') canHover.addEventListener('change', close);
 +  else if (typeof canHover.addListener === 'function') canHover.addListener(close);

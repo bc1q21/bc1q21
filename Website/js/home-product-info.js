@@ -54,18 +54,22 @@
       if (anchor.matches(':focus-visible')) open(entry, 'focus');
     });
     choice.addEventListener('focusout', event => {
-      if (active === entry && reason !== 'hover' && !choice.contains(event.relatedTarget)) close();
+      // A touch disclosure stays open until a completed click or Escape. Closing
+      // it on focusout could move the next touch target before its click fires.
+      if (active === entry && reason === 'focus' && !choice.contains(event.relatedTarget)) close();
     });
     toggle.addEventListener('click', () => {
       if (active === entry && reason === 'toggle') close();
       else open(entry, 'toggle');
     });
   }
-  document.addEventListener('pointerdown', event => {
+  // Wait for the click: dismissing at pointerdown can shift an inline bubble's
+  // neighboring button before the user finishes tapping it.
+  document.addEventListener('click', event => {
     if (active && !active.choice.contains(event.target)) close();
   });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && active) close();
+    if (active && (event.key === 'Escape' || (event.key === 'Tab' && reason === 'toggle'))) close();
   });
   if (typeof canHover.addEventListener === 'function') canHover.addEventListener('change', close);
   else if (typeof canHover.addListener === 'function') canHover.addListener(close);
